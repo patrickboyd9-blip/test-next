@@ -7,8 +7,9 @@ import { createImagenImageGenerationAdapter } from "./replicate-image-generation
 
 /**
  * Default photo model. IMAGE_PROVIDER=openai forces OpenAI.
- * Otherwise google/nano-banana-pro on Replicate runs first; OpenAI is the fallback when the
- * token is missing or a generation fails.
+ * Otherwise google/nano-banana-2.1 on Replicate runs first (REPLICATE_IMAGE_MODEL can
+ * select google/nano-banana-pro). OpenAI is the fallback when the token is missing
+ * or a generation fails.
  */
 export function createDefaultImageGenerationAdapter(env: NodeJS.ProcessEnv = process.env): ImageGenerationAdapter {
   if (previewDemoAllowed(env)) {

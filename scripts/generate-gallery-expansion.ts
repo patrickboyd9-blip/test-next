@@ -4,7 +4,7 @@ import { expansionModelName, runGalleryExpansion } from "@/lib/mail-templates/ga
 
 /**
  * Original empty-scene pictures for the 144-mailer expansion.
- * Uses google/nano-banana-pro through the existing picture adapter.
+ * Uses the new-photo model (Nano Banana 2.1 by default) through the existing picture adapter.
  * Reads REPLICATE_API_TOKEN from the environment. Does not print it.
  *
  *   npx tsx scripts/generate-gallery-expansion.ts --dry-run

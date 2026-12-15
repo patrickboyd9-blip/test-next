@@ -16,7 +16,7 @@ import {
 } from "@/lib/mail-templates/gallery-photos"
 
 /**
- * One google/nano-banana-pro photo per gallery template. About $0.15 each.
+ * One new photo per gallery template, on the configured Replicate model (Nano Banana 2.1 by default). About $0.05 each.
  * Reads REPLICATE_API_TOKEN from the environment. Does not read or print the value.
  *
  *   npx tsx scripts/generate-gallery-photos.ts --dry-run

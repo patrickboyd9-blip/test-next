@@ -1,3 +1,4 @@
+import { IMAGEN_ESTIMATED_USD } from "@/lib/campaign-creator/replicate-image-generation"
 import { buildOpenAIImagePrompt, servicePhotoPromptFailures } from "@/lib/campaign-creator/photography-shot-list"
 import { toImageBrief, type ImageBrief } from "@/lib/campaign-creator/image-brief"
 import type { CreativeSpec } from "@/lib/campaign-creator/types"
@@ -36,7 +37,7 @@ const RESEARCH_FOR: Record<GalleryVertical, readonly string[]> = {
 export const FAVORITE_SOURCE_IDS = ["PM-066", "PM-067", "PM-068", "PM-069", "PM-070"] as const
 export const ITEMS_PER_VERTICAL = 18
 export const IMAGES_PER_ITEM = 1
-export const CENTS_PER_IMAGE = 15
+export const CENTS_PER_IMAGE = Math.round(IMAGEN_ESTIMATED_USD * 100)
 /** Hard ceiling. A request that would pass this amount must not start. */
 export const EXPANSION_HARD_CAP_CENTS = 2200
 

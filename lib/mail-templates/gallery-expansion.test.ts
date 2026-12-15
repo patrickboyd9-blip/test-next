@@ -9,6 +9,7 @@ import { headlineWordCount } from "@/lib/campaign-creator/headline-repair"
 import { leaksReferenceIdentity } from "@/lib/design-intelligence/patrick-gold"
 
 import {
+  CENTS_PER_IMAGE,
   EXPANSION_HARD_CAP_CENTS,
   expansionSpendDecision,
   expansionTemplates,
@@ -25,9 +26,9 @@ test("the expansion is 144 original scenes and fits under $22", () => {
   assert.equal(plan.status, "ready")
   assert.equal(plan.items.length, 144)
   assert.equal(plan.images, 144)
-  assert.equal(plan.estimatedCents, 2160)
+  assert.equal(plan.estimatedCents, 720)
   assert.equal(plan.capCents, 2200)
-  assert.equal(expansionSpendDecision(0, 2160), "ok")
+  assert.equal(expansionSpendDecision(0, 720), "ok")
   assert.equal(expansionSpendDecision(2186, 15), "ceiling")
   assert.equal(expansionSpendDecision(2185, 15), "ok")
   const scenes = new Set(plan.items.map((item) => item.scene))
@@ -82,10 +83,11 @@ test("a mock run saves only the limited pictures and stops at the cap", async ()
     })
     assert.equal(result.requested, 2)
     assert.equal(result.saved, 2)
-    assert.equal(result.spentCents, 30)
+    assert.equal(result.spentCents, CENTS_PER_IMAGE * 2)
     assert.equal(calls.length, 2)
-    const spend = JSON.parse(await readFile(path.join(directory, "spend.json"), "utf8")) as { totalUsd: string }
-    assert.equal(spend.totalUsd, "0.30")
+    const spend = JSON.parse(await readFile(path.join(directory, "spend.json"), "utf8")) as { totalUsd: string; estimateUsd: string }
+    assert.equal(spend.totalUsd, "0.10")
+    assert.equal(spend.estimateUsd, "0.05")
     assert.equal(result.stopped, "limit")
     assert.ok(result.spentCents <= EXPANSION_HARD_CAP_CENTS)
   } finally {
