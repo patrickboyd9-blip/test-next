@@ -1,5 +1,8 @@
 import type { DocumentStore } from "@/lib/storage/document-store"
 
+import { isCuratedGoldId } from "./grounding/pool"
+import { referenceGroundingEnabled } from "./grounding/flag"
+import { downscaleReference } from "./grounding/resize"
 import { isForbiddenResearchPath, saveLibraryImage } from "./images"
 import { brandTierFromProvenance } from "./reference-tiers"
 import {
@@ -30,6 +33,8 @@ export interface SyncEntry {
   recordPath?: string
   brandTier?: string
   skippedPrivate: string[]
+  /** Compliance-negative examples. Stored nowhere and never shown as a model to follow. */
+  blocked?: string[]
 }
 
 export interface GithubContentEntry {
@@ -59,6 +64,7 @@ export interface SyncReport {
   added: string[]
   analyzed: string[]
   skippedPrivate: string[]
+  skippedBlocked: string[]
   errors: string[]
 }
 
@@ -70,15 +76,16 @@ export function entriesFromMandoIndex(index: unknown): SyncEntry[] {
     }
     if (!row || typeof row !== "object") return []
     const record = row as Record<string, unknown>
-    const id = stringField(record, ["id", "mmrId", "mmr_id", "name"])
+    const id = stringField(record, ["id", "mmrId", "mmr_id", "gold_id", "name"])
     if (!id) return []
     // Mando's images/index.json uses `path` for the jpeg (images/MMR-019.jpg).
-    // A non-image path is a written record, not a photograph.
+    // Gold rows use gold_id and a path under images/gold/. A non-image path is a written record.
     const pathValue = stringField(record, ["path"])
     const pathIsImage = Boolean(pathValue && /\.(jpe?g|png|webp)$/i.test(pathValue))
     const imagePath = stringField(record, ["image", "imagePath", "front", "src"]) ?? (pathIsImage ? pathValue : undefined)
     const recordPath = stringField(record, ["record", "recordPath"]) ?? (pathValue && !pathIsImage ? pathValue : undefined)
-    return [entry("mando", id, imagePath, recordPath, stringField(record, ["vertical"]))]
+    const notes = [stringField(record, ["notes"]), stringField(record, ["rights_flag"]), stringField(record, ["licensing"])].filter(Boolean).join(" ")
+    return [entry("mando", id, imagePath, recordPath, stringField(record, ["vertical", "industry"]), [], notes)]
   })
 }
 
@@ -112,6 +119,7 @@ export async function syncReferenceLibraries(input: {
       added: [],
       analyzed: [],
       skippedPrivate: [],
+      skippedBlocked: [],
       errors: [],
     }
   }
@@ -119,7 +127,7 @@ export async function syncReferenceLibraries(input: {
   const repoNote = env.RESEARCH_GITHUB_REPO?.trim() || DEFAULT_RESEARCH_REPO
   const mandoRef = env.RESEARCH_MANDO_REF?.trim() || DEFAULT_MANDO_REF
   const c3poRef = env.RESEARCH_C3PO_REF?.trim() || DEFAULT_C3PO_REF
-  const report: SyncReport = { status: "ok", added: [], analyzed: [], skippedPrivate: [], errors: [] }
+  const report: SyncReport = { status: "ok", added: [], analyzed: [], skippedPrivate: [], skippedBlocked: [], errors: [] }
   const entries: SyncEntry[] = []
   try {
     const index = await reader.getJson("images/index.json", mandoRef)
@@ -172,7 +180,10 @@ export async function syncReferenceLibraries(input: {
 
   for (const entry of planned) {
     report.skippedPrivate.push(...entry.skippedPrivate)
-    if (!entry.imagePath && entry.skippedPrivate.length > 0) continue
+    if (entry.blocked?.length) report.skippedBlocked.push(...entry.blocked)
+    if (!entry.imagePath && (entry.skippedPrivate.length > 0 || (entry.blocked?.length ?? 0) > 0)) continue
+    // Gold rows use gold_id. Leave them out unless grounding is on, and then only the curated top-10 pool.
+    if (entry.id.startsWith("GOLD-") && (!referenceGroundingEnabled(env) || !isCuratedGoldId(entry.id))) continue
     if (report.added.length >= batch) break
     if (storedIds.has(entry.id) && known.has(entry.id)) continue
     if (isForbiddenResearchPath(entry.imagePath ?? "") || isForbiddenResearchPath(entry.recordPath ?? "")) {
@@ -185,11 +196,13 @@ export async function syncReferenceLibraries(input: {
     if (entry.imagePath && images.length === 0) {
       const file = await reader.getBytes(entry.imagePath, entry.source === "mando" ? mandoRef : c3poRef)
       if (file && !isForbiddenResearchPath(entry.imagePath)) {
+        const prepared = await prepareSyncedBytes(entry.id, file.bytes, file.contentType, env)
+        if (!prepared) continue
         const saved = await saveLibraryImage({
           id: entry.id,
           fileName: entry.imagePath.split("/").pop() || "front.jpg",
-          bytes: file.bytes,
-          contentType: file.contentType,
+          bytes: prepared.bytes,
+          contentType: prepared.contentType,
           env,
         })
         images = [saved]
@@ -237,10 +250,7 @@ export async function entriesFromPhysicalTree(reader: GithubReader, ref: string)
   const entries: SyncEntry[] = []
   for (const dir of dirs) {
     if (dir.type !== "dir" || !/^PM-\d+$/.test(dir.name)) continue
-    if (isForbiddenResearchPath(dir.path)) {
-      entries.push({ id: dir.name, source: "c3po", skippedPrivate: [dir.path] })
-      continue
-    }
+    if (isForbiddenResearchPath(dir.path) || isForbiddenResearchPath(dir.name)) continue
     const files = await reader.listDir(dir.path, ref)
     const skippedPrivate = files.filter((file) => isForbiddenResearchPath(file.path)).map((file) => file.path)
     const images = files.filter((file) => file.type === "file" && /\.(jpe?g|png|webp)$/i.test(file.name) && !isForbiddenResearchPath(file.path))
@@ -336,16 +346,39 @@ function entry(
   imagePath: string | undefined,
   recordPath: string | undefined,
   vertical: string | undefined,
-  extraPaths: string[] = []
+  extraPaths: string[] = [],
+  notes = ""
 ): SyncEntry {
   const skippedPrivate = [imagePath, recordPath, ...extraPaths].filter((file): file is string => Boolean(file && isForbiddenResearchPath(file)))
+  const compliance = /COMPLIANCE FLAG|negative reference|official notice/i.test(notes)
+  const safeImage = imagePath && !isForbiddenResearchPath(imagePath) && !compliance ? imagePath : undefined
   return {
     id,
     source,
     vertical,
-    imagePath: imagePath && !isForbiddenResearchPath(imagePath) ? imagePath : undefined,
+    imagePath: safeImage,
     recordPath: recordPath && !isForbiddenResearchPath(recordPath) ? recordPath : undefined,
     skippedPrivate,
+    blocked: compliance ? [imagePath || id] : [],
+  }
+}
+
+/** Shrink a curated reference before it is stored. A failure is logged and the image is skipped. */
+async function prepareSyncedBytes(
+  id: string,
+  bytes: Buffer,
+  contentType: string,
+  env: NodeJS.ProcessEnv
+): Promise<{ bytes: Buffer; contentType: string } | null> {
+  if (!referenceGroundingEnabled(env)) return { bytes, contentType }
+  try {
+    const scaled = await downscaleReference(bytes)
+    return scaled
+  } catch (error) {
+    console.info(
+      `[reference-grounding] ${JSON.stringify({ event: "resize-failed", id, error: error instanceof Error ? error.message : "resize failed" })}`
+    )
+    return null
   }
 }
 

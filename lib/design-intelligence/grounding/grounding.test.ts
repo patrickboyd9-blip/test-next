@@ -1,0 +1,186 @@
+import assert from "node:assert/strict"
+import { mkdtemp, rm } from "node:fs/promises"
+import os from "node:os"
+import path from "node:path"
+import { test } from "node:test"
+
+import sharp from "sharp"
+
+import type { CampaignBrief } from "@/lib/campaign-creator/types"
+import { createFileDocumentStore } from "@/lib/storage/document-store"
+
+import { isForbiddenResearchPath } from "../forbidden-path"
+import { entriesFromMandoIndex, entriesFromPhysicalTree, syncReferenceLibraries } from "../sync"
+import { maySendToPhotoModel, PHOTO_MODEL_FRONT_IDS, PII_REFERENCE_IDS, isPiiReference } from "./guards"
+import { pickGroundedReferences, photoReferencesForIndustry } from "./pick"
+import { assertCatalogSafe, groundingCatalog, isCuratedGoldId } from "./pool"
+import { hasFlatBlackRedaction } from "./redaction"
+import { GROUNDING_LONG_EDGE, downscaleReference } from "./resize"
+import { visualDistance } from "./visual-similarity"
+
+const briefs: Record<string, CampaignBrief> = {
+  roofing: { goal: "Book roof inspections", offer: "A free roof inspection", businessInfo: { name: "Northline Roofing" } },
+  plumbing: { goal: "Clear clogged drains", offer: "A plumbing repair visit", businessInfo: { name: "Oak Street Plumbing" } },
+  auto: { goal: "Ask for an auto insurance quote", offer: "A written auto insurance quote", businessInfo: { name: "Harbor Auto Insurance" } },
+  medicare: { goal: "Review Medicare plan options", offer: "A calm Medicare review", businessInfo: { name: "Mesquite Medicare Advocates" } },
+  spa: { goal: "Book a med spa visit", offer: "A consultation", businessInfo: { name: "Lumen Med Spa" } },
+  dental: { goal: "Book a dental cleaning", offer: "A new-patient cleaning", businessInfo: { name: "Elm Dental" } },
+}
+
+test("private folders, not-mailers, and their ids are blocked in the loader", () => {
+  assert.equal(isForbiddenResearchPath("private/PM-001/front.jpg"), true)
+  assert.equal(isForbiddenResearchPath("assets/physical/_not_mailer/PM-060/unknown-01.jpg"), true)
+  assert.equal(isForbiddenResearchPath("assets/physical/NM-001/unknown-01.jpg"), true)
+  assert.equal(isForbiddenResearchPath("assets/physical/PM-061/front.jpg"), true)
+  assert.equal(isForbiddenResearchPath("assets/physical/PM-047/front-01.jpg"), false)
+  const gold = entriesFromMandoIndex([
+    { gold_id: "GOLD-roofing-001", vertical: "roofing", path: "images/gold/roofing/GOLD-roofing-001-front.jpg", side: "front" },
+    { mmr_id: "MMR-900", path: "private/MMR-900.jpg" },
+    { gold_id: "GOLD-hidden", path: "images/gold/_not_mailer/GOLD-hidden-front.jpg" },
+    { mmr_id: "MMR-513", path: "images/MMR-513.jpg", notes: "COMPLIANCE FLAG: official notice — negative reference" },
+  ])
+  assert.equal(gold[0]?.id, "GOLD-roofing-001")
+  assert.equal(gold[0]?.imagePath, "images/gold/roofing/GOLD-roofing-001-front.jpg")
+  assert.equal(gold[1]?.imagePath, undefined)
+  assert.equal(gold[2]?.imagePath, undefined)
+  assert.equal(gold[3]?.imagePath, undefined)
+  assert.ok(gold[3]?.blocked?.length)
+})
+
+test("the physical tree does not open _not_mailer", async () => {
+  const tree = await entriesFromPhysicalTree(
+    {
+      async getJson() { return null },
+      async getBytes() { return null },
+      async listDir(dir) {
+        if (dir === "assets/physical") {
+          return [
+            { name: "PM-047", path: "assets/physical/PM-047", type: "dir" },
+            { name: "_not_mailer", path: "assets/physical/_not_mailer", type: "dir" },
+            { name: "PM-060", path: "assets/physical/PM-060", type: "dir" },
+          ]
+        }
+        return [{ name: "front-01.jpg", path: `${dir}/front-01.jpg`, type: "file" }]
+      },
+    },
+    "cursor/visual-reference-corpus-3752"
+  )
+  assert.deepEqual(tree.map((entry) => entry.id), ["PM-047"])
+  assert.equal(tree[0]?.imagePath, "assets/physical/PM-047/front-01.jpg")
+})
+
+test("gold rows stay out of the library until grounding is on, and only the curated pool is stored", async () => {
+  const curated = groundingCatalog.find((piece) => piece.source === "mando" && piece.industry === "roofing")
+  assert.ok(curated)
+  assert.equal(isCuratedGoldId(curated.id), true)
+  assert.equal(isCuratedGoldId("GOLD-not-in-the-top-10"), false)
+  const jpeg = await sharp({ create: { width: 40, height: 24, channels: 3, background: { r: 20, g: 80, b: 140 } } }).jpeg().toBuffer()
+  const reader = {
+    async getJson(file: string) {
+      if (file === "images/index.json") {
+        return [
+          { gold_id: curated.id, vertical: "roofing", path: `images/gold/roofing/${curated.id}-front.jpg` },
+          { gold_id: "GOLD-not-in-the-top-10", vertical: "roofing", path: "images/gold/roofing/GOLD-not-in-the-top-10-front.jpg" },
+          { mmr_id: "MMR-777", vertical: "roofing", path: "images/MMR-777.jpg" },
+        ]
+      }
+      return { files: [] }
+    },
+    async getBytes() {
+      return { bytes: jpeg, contentType: "image/jpeg" }
+    },
+    async listDir() { return [] },
+  }
+  const offDir = await mkdtemp(path.join(os.tmpdir(), "ground-off-"))
+  const off = await syncReferenceLibraries({
+    env: { RESEARCH_GITHUB_TOKEN: "test" } as unknown as NodeJS.ProcessEnv,
+    reader,
+    store: createFileDocumentStore(offDir),
+    now: "2026-12-15T00:00:00.000Z",
+  })
+  assert.equal(off.added.includes(curated.id), false)
+  assert.ok(off.added.includes("MMR-777"))
+  const onDir = await mkdtemp(path.join(os.tmpdir(), "ground-on-"))
+  const on = await syncReferenceLibraries({
+    env: { RESEARCH_GITHUB_TOKEN: "test", REFERENCE_IMAGE_GROUNDING: "on" } as unknown as NodeJS.ProcessEnv,
+    reader,
+    store: createFileDocumentStore(onDir),
+    now: "2026-12-15T00:00:00.000Z",
+  })
+  assert.ok(on.added.includes(curated.id))
+  assert.equal(on.added.includes("GOLD-not-in-the-top-10"), false)
+  await rm(offDir, { recursive: true })
+  await rm(onDir, { recursive: true })
+})
+
+test("the curated catalog is the top-10 pool plus the 85 photographed pieces, and blocked ids are absent", () => {
+  assertCatalogSafe()
+  assert.equal(groundingCatalog.length, 475)
+  assert.equal(groundingCatalog.filter((piece) => piece.source === "c3po").length, 85)
+  assert.equal(groundingCatalog.filter((piece) => piece.source === "mando").length, 390)
+  for (const id of ["NM-001", "PM-060", "PM-061", "PM-062", "PM-063"]) {
+    assert.equal(groundingCatalog.some((piece) => piece.id === id), false)
+  }
+})
+
+test("a plumber and a dentist do not share the hard-coded pair, and each set has one national brand at most", () => {
+  const roofing = pickGroundedReferences(briefs.roofing!)
+  const plumbing = pickGroundedReferences(briefs.plumbing!)
+  const dental = pickGroundedReferences(briefs.dental!)
+  const auto = pickGroundedReferences(briefs.auto!)
+  const medicare = pickGroundedReferences(briefs.medicare!)
+  const spa = pickGroundedReferences(briefs.spa!)
+  for (const pick of [roofing, plumbing, dental, auto, medicare, spa]) {
+    assert.ok(pick.imageIds.length >= 3 && pick.imageIds.length <= 4)
+    assert.ok(pick.references.filter((item) => item.national).length <= 1)
+    assert.equal(pick.imageIds.some((id) => isForbiddenResearchPath(id)), false)
+    assert.equal(new Set(pick.directionPairs.map((pair) => pair.join(","))).size, 3)
+  }
+  assert.notDeepEqual(plumbing.imageIds, dental.imageIds)
+  assert.equal(plumbing.imageIds.includes("PM-041") && plumbing.imageIds.includes("PM-047") && dental.imageIds.includes("PM-041"), false)
+  assert.ok(auto.imageIds.includes("PM-066"))
+  assert.ok(medicare.imageIds.includes("PM-069"))
+  assert.equal(roofing.industry, "roofing")
+  assert.equal(dental.industry, "dental")
+  assert.equal(medicare.references.find((item) => item.id === "PM-069")?.caption.includes("privacy redactions"), true)
+})
+
+test("photo-model references are only the checked fronts", () => {
+  for (const id of PII_REFERENCE_IDS) {
+    if ((PHOTO_MODEL_FRONT_IDS as readonly string[]).includes(id)) assert.equal(maySendToPhotoModel(id), true)
+    else assert.equal(maySendToPhotoModel(id), false)
+  }
+  assert.equal(maySendToPhotoModel("PM-067"), false)
+  assert.equal(maySendToPhotoModel("PM-070"), false)
+  assert.equal(maySendToPhotoModel("GOLD-roofing-001"), false)
+  assert.deepEqual(photoReferencesForIndustry("roofing"), [])
+  assert.deepEqual(photoReferencesForIndustry("medicare"), ["PM-069"])
+  assert.ok(photoReferencesForIndustry("auto-insurance").every((id) => maySendToPhotoModel(id)))
+  assert.equal(isPiiReference("PM-066"), true)
+})
+
+test("references are resized to a 1200 pixel long edge", async () => {
+  const big = await sharp({ create: { width: 2400, height: 1600, channels: 3, background: { r: 180, g: 40, b: 40 } } }).jpeg().toBuffer()
+  const scaled = await downscaleReference(big)
+  assert.ok(Math.max(scaled.width, scaled.height) <= GROUNDING_LONG_EDGE)
+  assert.equal(scaled.contentType, "image/jpeg")
+})
+
+test("a flat black rectangle is rejected and an ordinary photograph is not", async () => {
+  const box = await sharp({ create: { width: 200, height: 140, channels: 3, background: { r: 230, g: 220, b: 210 } } })
+    .composite([{ input: await sharp({ create: { width: 70, height: 36, channels: 3, background: { r: 0, g: 0, b: 0 } } }).png().toBuffer(), left: 30, top: 40 }])
+    .jpeg()
+    .toBuffer()
+  assert.equal(await hasFlatBlackRedaction(box), true)
+  const photo = await sharp({ create: { width: 80, height: 60, channels: 3, background: { r: 90, g: 110, b: 70 } } })
+    .jpeg()
+    .toBuffer()
+  assert.equal(await hasFlatBlackRedaction(photo), false)
+})
+
+test("a picture that matches a reference is too close, and a different picture is not", async () => {
+  const left = await sharp({ create: { width: 64, height: 40, channels: 3, background: { r: 10, g: 20, b: 200 } } }).jpeg().toBuffer()
+  const right = await sharp({ create: { width: 64, height: 40, channels: 3, background: { r: 200, g: 180, b: 20 } } }).jpeg().toBuffer()
+  assert.ok(await visualDistance(left, left) < 0.02)
+  assert.ok(await visualDistance(left, right) > 0.2)
+})
