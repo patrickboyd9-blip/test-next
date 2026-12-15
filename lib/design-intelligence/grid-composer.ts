@@ -5,6 +5,7 @@ import type { PostcardFacePlan, PhotoSlotPlan, ShapePlan } from "@/lib/postcard-
 import type { FontPairingId, PostcardTemplateId, VerticalPaletteId } from "@/lib/postcard-layouts/ids"
 import type { VerticalPalette } from "@/lib/postcard-layouts/palette"
 import { fitText, PAIRING_MEASURE, type FittedText, type InchRect } from "@/lib/postcard-layouts/typefit"
+import { fallbackBackProof } from "@/lib/campaign-creator/address-side"
 import { addressSideContentRect } from "@/lib/print-spec/address-side-content"
 import {
   buildPostcard5x8PrintSpec,
@@ -476,6 +477,18 @@ function shiftFitted(text: FittedText, shift: number): FittedText {
   return { ...text, rect: { ...text.rect, y: round2(text.rect.y - shift) } }
 }
 
+function clampToBox(text: FittedText, box: InchRect): FittedText {
+  return {
+    ...text,
+    rect: {
+      x: box.x,
+      y: box.y,
+      w: round2(Math.min(text.rect.w, box.w)),
+      h: round2(Math.min(Math.max(0.16, text.rect.h), box.h)),
+    },
+  }
+}
+
 function shrinkToInk(text: FittedText, pairing: FontPairingId, keepWidth = false): FittedText {
   if (!text.text || text.lines.length === 0) return text
   const em = text.font === "display" ? PAIRING_MEASURE[pairing].display : PAIRING_MEASURE[pairing].text
@@ -659,51 +672,60 @@ function composeOfferStrip(
   }
   const safeBottom = trim.h - SAFE_IN
   const innerBottom = round2(Math.min(band.y + band.h - 0.08, safeBottom))
+  const phoneW = 2.15
+  const phoneH = 0.34
+  const webH = 0.26
+  const gutter = 0.16
   const qrRect: InchRect = {
     x: round2(trim.w - SAFE_IN - QR_IN),
-    y: round2(hvacBand ? innerBottom - QR_IN : Math.min(band.y + 0.28, safeBottom - QR_IN)),
+    y: round2(innerBottom - QR_IN),
     w: QR_IN,
     h: QR_IN,
   }
-  const phoneW = 2.15
-  const phoneX = round2(qrRect.x - phoneW - 0.16)
+  const phoneX = round2(qrRect.x - phoneW - gutter)
   const offerX = SAFE_IN
   const offerW = round2(phoneX - offerX - 0.14)
   const offerColor = contrastRatio(accent, bandFill) >= 4.5 ? accent : bandInk
   const joinedOffer = hvacOfferPhrase(input.rationale.vertical, offerParts.numeral, offerParts.rest)
   const phone = clean(input.spec.phone) || ""
   const website = displayHost(input.spec.website || input.spec.qrDestination || "")
-  const webH = 0.26
-  const phoneH = 0.34
-  const websiteY = hvacBand ? round2(innerBottom - webH) : 0
-  const phoneY = hvacBand ? round2(websiteY - 0.06 - phoneH) : round2(qrRect.y + (QR_IN - phoneH) / 2)
-  const offerTop = round2(band.y + 0.12)
-  const offerH = hvacBand ? round2(Math.max(0.48, phoneY - offerTop - 0.06)) : joinedOffer ? 1.05 : 0.7
-  const offerLine = shrinkToInk(fitText({
+  const websiteY = round2(innerBottom - webH)
+  const phoneY = hvacBand
+    ? round2(websiteY - 0.06 - phoneH)
+    : round2(qrRect.y + (QR_IN - phoneH) / 2)
+  const offerTop = round2(band.y + 0.1)
+  const restH = !hvacBand && offerParts.rest && !joinedOffer ? 0.3 : 0
+  const offerLimit = hvacBand ? round2(phoneY - 0.06) : round2(websiteY - 0.08 - restH - (restH ? 0.04 : 0))
+  const offerH = round2(Math.max(0.42, offerLimit - offerTop))
+  const offerMax = hvacBand || joinedOffer
+    ? joinedOffer ? 26 : Math.max(36, sizes.offer)
+    : roundPt(Math.min(sizes.offer, Math.max(16, (offerH / 1.05) * 72)))
+  const offerMin = hvacBand || joinedOffer ? (joinedOffer ? 16 : Math.max(22, sizes.headline * 1.4)) : 12
+  const offerLine = clampToBox(shrinkToInk(fitText({
     text: joinedOffer || offerParts.numeral,
     rect: { x: offerX, y: offerTop, w: offerW, h: offerH },
     role: "offer",
     pairing,
     color: offerColor,
-    minPt: joinedOffer ? 16 : Math.max(22, sizes.headline * 1.4),
-    maxPt: joinedOffer ? 26 : Math.max(36, sizes.offer),
-  }), pairing)
+    minPt: Math.min(offerMin, offerMax),
+    maxPt: Math.max(offerMin, offerMax),
+  }), pairing), { x: offerX, y: offerTop, w: offerW, h: offerH })
   if (offerLine.text) texts.push(offerLine)
-  let offerBottom = offerLine.text ? offerLine.rect.y + offerLine.rect.h : band.y + 0.2
+  const offerBottom = offerLine.text ? offerLine.rect.y + offerLine.rect.h : band.y + 0.2
   if (offerParts.rest && !joinedOffer) {
-    const rest = shrinkToInk(fitText({
+    const restBox: InchRect = hvacBand
+      ? { x: offerX, y: round2(offerBottom + 0.02), w: offerW, h: 0.34 }
+      : { x: offerX, y: round2(websiteY - 0.06 - restH), w: offerW, h: restH || 0.3 }
+    const rest = clampToBox(shrinkToInk(fitText({
       text: offerParts.rest,
-      rect: { x: offerX, y: round2(offerBottom + 0.02), w: offerW, h: 0.34 },
+      rect: restBox,
       role: "body",
       pairing,
       color: bandInk,
-      minPt: 12,
+      minPt: 11,
       maxPt: 15,
-    }), pairing)
-    if (rest.text) {
-      texts.push(rest)
-      offerBottom = rest.rect.y + rest.rect.h
-    }
+    }), pairing), restBox)
+    if (rest.text) texts.push(rest)
   }
   const phoneText = shrinkToInk(fitText({
     text: phone,
@@ -714,20 +736,16 @@ function composeOfferStrip(
     minPt: trim.h >= 6 ? 14 : 13,
     maxPt: 18,
   }), pairing, true)
-  const websiteText = shrinkToInk(fitText({
+  const websiteBox: InchRect = { x: offerX, y: websiteY, w: offerW, h: webH }
+  const websiteText = clampToBox(shrinkToInk(fitText({
     text: website,
-    rect: {
-      x: offerX,
-      y: hvacBand ? websiteY : round2(Math.min(offerBottom + 0.04, safeBottom - webH)),
-      w: offerW,
-      h: webH,
-    },
+    rect: websiteBox,
     role: "label",
     pairing,
     color: bandInk,
     minPt: 9,
     maxPt: 12,
-  }), pairing)
+  }), pairing), websiteBox)
   const creamTexts = texts.filter((text) => text.rect.y + text.rect.h <= band.y - 0.05)
   const creamBottom = creamTexts.reduce((bottom, text) => Math.max(bottom, text.rect.y + text.rect.h), column.y)
   const plate: InchRect = hvacBand
@@ -810,7 +828,7 @@ function paintBack(
     businessName,
     phone,
     website,
-    proof: backProof(input.rationale.trust.back_only[0], clean(input.spec.offer)),
+    proof: fallbackBackProof(input.rationale.trust.back_only[0], clean(input.spec.offer)),
     disclaimer: input.disclaimer ?? null,
     complianceMark: input.complianceMark ?? null,
     addressSide: input.spec.addressSide,
@@ -1502,14 +1520,6 @@ function trustLine(input: GridComposeInput): string {
   const line = input.rationale.trust.front_line
   if (/license/i.test(line)) return "Licensed and local"
   return "Local crew"
-}
-
-function backProof(line: string | undefined, offer: string): string {
-  const text = (line ?? "").replace(/\s+/g, " ").trim()
-  if (!text || /^one proof line$/i.test(text) || /^proof stays on this side$/i.test(text)) {
-    return offer || "The offer is on the front."
-  }
-  return text
 }
 
 function nameAlreadyOnCard(texts: Array<{ text: string }>, name: string): boolean {

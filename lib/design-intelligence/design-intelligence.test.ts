@@ -840,6 +840,42 @@ test("every composition keeps readable type, a real back, and response devices a
       }
     }
   }
+  const quote = "A written auto insurance quote"
+  for (const trim of sizes) {
+    const integrated = structuredClone(roofing)
+    integrated.format = { trim, orientation: "landscape" }
+    integrated.vertical = "general_local_service"
+    integrated.grid = { ...integrated.grid, intentional_break: "integrated" }
+    integrated.scale_ratios = { ...integrated.scale_ratios, hero: "offer", offer_to_headline_cap: 1.8 }
+    const card = composeGridCard({
+      rationale: rationaleForFailedCutout(integrated),
+      spec: { ...spec, headline: "Your rate, in writing", offer: quote },
+      businessName: "Northline Insurance",
+    })
+    assert.ok(card.front.shapes.some((shape) => shape.role === "band"), `${trim} failed cutout uses the band`)
+    const devices = [
+      ...responseBoxes(card.front),
+      ...card.front.texts
+        .filter((text) => (text.role === "offer" || text.role === "body") && text.text.trim())
+        .map((text) => ({ role: text.role, rect: text.rect })),
+    ]
+    for (let index = 0; index < devices.length; index += 1) {
+      for (let other = index + 1; other < devices.length; other += 1) {
+        assert.equal(
+          rectsIntersect(devices[index]!.rect, devices[other]!.rect),
+          false,
+          `${trim} fallback ${devices[index]!.role} overlaps ${devices[other]!.role}`
+        )
+      }
+    }
+    const band = card.front.shapes.find((shape) => shape.role === "band")
+    assert.ok(band)
+    for (const text of card.front.texts.filter((item) => item.role === "offer" && item.text.trim())) {
+      assert.equal(text.overflows, false, `${trim} offer overflows`)
+      assert.ok(text.rect.y + text.rect.h <= band.rect.y + band.rect.h + 0.02, `${trim} offer leaves the band`)
+    }
+    assert.match(card.front.texts.map((text) => text.text).join(" "), /written auto insurance quote/i)
+  }
   const bare = structuredClone(roofing)
   bare.format = { trim: "5x8", orientation: "landscape" }
   bare.grid = { ...bare.grid, intentional_break: "full-bleed" }
@@ -882,6 +918,42 @@ test("every mode's photo prompt names the brief subject, not a borrowed trail", 
     assert.match(prompt, /dental/i)
     assert.doesNotMatch(prompt, /coastal trail|bright hike/i)
   }
+})
+
+test("a design-slot note is not printed as the back copy", () => {
+  const roofing = structuredClone(roofingExample) as DesignRationale
+  roofing.format = { trim: "5x8", orientation: "landscape" }
+  const notes = [
+    "one before-and-after proof photo",
+    "a short proof line about workmanship, no invented count or testimonial",
+    "short list of coverage talking points",
+    "required Medicare disclaimer and licensing language",
+    "what the visit includes",
+    "one job photo sequence",
+  ]
+  const offer = "A written auto insurance quote"
+  for (const note of notes) {
+    const rationale = structuredClone(roofing)
+    rationale.trust = { ...rationale.trust, back_only: [note, "the same phone"] }
+    const card = composeGridCard({
+      rationale,
+      spec: { headline: "Your rate, in writing", offer, phone: "(619) 555-0148", website: "northline.example" },
+      businessName: "Northline Insurance",
+      disclaimer: "Not connected with or endorsed by the U.S. government or the federal Medicare program.",
+    })
+    const spoken = card.back.texts.map((text) => text.text).join(" ")
+    assert.equal(spoken.includes(note), false, note)
+    assert.match(spoken, /written auto insurance quote/i, note)
+    assert.match(spoken, /Not connected with or endorsed/)
+  }
+  const kept = structuredClone(roofing)
+  kept.trust = { ...kept.trust, back_only: ["Family owned, and the crew lives in this county."] }
+  const card = composeGridCard({
+    rationale: kept,
+    spec: { headline: "Your rate, in writing", offer, phone: "(619) 555-0148", website: "northline.example" },
+    businessName: "Northline Insurance",
+  })
+  assert.match(card.back.texts.map((text) => text.text).join(" "), /Family owned, and the crew lives in this county/)
 })
 
 test("a failed cutout becomes a cover photograph instead of a gray plate in the subject hole", () => {
