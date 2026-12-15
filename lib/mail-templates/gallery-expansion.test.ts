@@ -5,6 +5,7 @@ import path from "node:path"
 import { test } from "node:test"
 
 import type { GeneratedAsset, ImageGenerationAdapter } from "@/lib/campaign-creator/image-generation"
+import { IMAGEN_ESTIMATED_USD } from "@/lib/campaign-creator/replicate-image-generation"
 import { headlineWordCount } from "@/lib/campaign-creator/headline-repair"
 import { leaksReferenceIdentity } from "@/lib/design-intelligence/patrick-gold"
 
@@ -26,6 +27,7 @@ test("the expansion is 144 original scenes and fits under $22", () => {
   assert.equal(plan.status, "ready")
   assert.equal(plan.items.length, 144)
   assert.equal(plan.images, 144)
+  assert.equal(CENTS_PER_IMAGE, Math.round(IMAGEN_ESTIMATED_USD * 100))
   assert.equal(plan.estimatedCents, 720)
   assert.equal(plan.capCents, 2200)
   assert.equal(expansionSpendDecision(0, 720), "ok")
