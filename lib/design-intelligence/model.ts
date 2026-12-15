@@ -177,6 +177,7 @@ function directorSystem(): string {
     "Medicare and insurance stay compliance-calm: no eagle, no official notice, no fake deadline, and never the word free for a $0 premium.",
     "Record one primary emotion and one core need. Fear, joy, urgency, and relief are all valid, and the client chooses. When the client leaves the emotion open, recommend one and say so. Cold lists lead with the problem. Past customers lead with the offer. The three directions use three different psychologies, and the chosen angle is the headline on the card. Draw on vertical lessons as reasoning only: do not quote a campaign result or another brand's slogan, and do not invent an audience fact. Always keep a sell-the-outcome line as guidance, and record a second angle that pairs a threat with one easy action so the client can A/B test them. A threat needs one easy action. Do not invent a count, a deadline, a testimonial, or a scarcity claim. An attorney card says Advertisement, shows a calm consultation, and carries a warning to wait 30 days after an accident before mailing.",
     "The front has a phone, a website, and a QR labeled Scan to book.",
+    "The card background is a deliberate brand color or a full-bleed photograph. Do not use a plain white, blank, or default cream field unless the brief explicitly asks for white.",
     rules.slice(0, 4000),
   ].join("\n\n")
 }
@@ -225,6 +226,7 @@ export function schemaExample(input: {
     `grid.intentional_break must be exactly one of ${COMPOSITION_BREAKS.join(", ")}. Do not describe the break in a sentence.`,
     `grid.name must be one of ${GRID_NAMES.join(", ")}. grid.alignment must be left or center.`,
     `palette.emotion must be one of ${PALETTE_EMOTIONS.join(", ")}.`,
+    "palette neutrals are a brand ground and a darker field. Do not use a plain white or cream ground unless the brief explicitly asks for white, and then say white field in the focal description.",
     `density_targets.boxed_modules_max must be ${BOXED_MODULES_MAX} and starbursts_max must be ${STARBURSTS_MAX}.`,
     "When the headline is the hero the offer stays smaller than the headline.",
     "offer_to_body must be at least 1.5. headline_to_body_cap must be at least 2.5. When the offer is the hero, offer_to_headline_cap must be at least 1.6.",

@@ -307,7 +307,7 @@ function clamp(score: number): number {
 export function visionGradeAnchor(env: NodeJS.ProcessEnv = process.env): string {
   return [
     "Calibration, from looking at mail, not from copying it.",
-    "A looks like this: a light ground, a two-color headline set directly on the canvas, a cut-out subject integrated into the layout, one large floating offer in the brand color, and at most one row of small thumbnails. Boxes are the exception. The eye moves without jumping between frames.",
+    "A looks like this: a deliberate ground in a brand color, or a full-bleed photograph, never a plain white field unless white was chosen, a two-color headline set directly on the canvas, a cut-out subject integrated into the layout, one large floating offer in the brand color, and at most one row of small thumbnails. Boxes are the exception. The eye moves without jumping between frames.",
     "B- or C+ looks like this: a side or bottom panel holds all the type, the offer is close to the headline in size, and the card is a stack of boxes. It is organized and legible, and it still reads as a template.",
     "A panel-style card is not an A. Do not reward it for being tidy.",
     "Repeating the offer in the headline and the lockup is at most a B-. A free offer is the word FREE, never a $0 figure, and the headline then has to say something else.",
