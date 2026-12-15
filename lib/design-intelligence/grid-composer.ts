@@ -5,6 +5,7 @@ import type { PostcardFacePlan, PhotoSlotPlan, ShapePlan } from "@/lib/postcard-
 import type { FontPairingId, PostcardTemplateId, VerticalPaletteId } from "@/lib/postcard-layouts/ids"
 import type { VerticalPalette } from "@/lib/postcard-layouts/palette"
 import { fitText, PAIRING_MEASURE, type FittedText, type InchRect } from "@/lib/postcard-layouts/typefit"
+import { fallbackBackProof } from "@/lib/campaign-creator/address-side"
 import { addressSideContentRect } from "@/lib/print-spec/address-side-content"
 import {
   buildPostcard5x8PrintSpec,
@@ -16,7 +17,7 @@ import { buildPostcard6x9PrintSpec } from "@/lib/print-spec/postcard-6x9-print-s
 import type { CompositionMode } from "./art-director"
 import { offerPhraseStaysTogether, resolveFrontCopy } from "./offer-copy"
 import { contrastRatio, inkForBackground, isLight, relativeLuminance } from "./contrast"
-import type { DesignRationale, DesignVertical, TrimSize, TypeSeat } from "./rationale"
+import { supportsCompositionBreak, type DesignRationale, type DesignVertical, type TrimSize, type TypeSeat } from "./rationale"
 import {
   briefShowsPerson,
   emptyShare,
@@ -49,6 +50,8 @@ export interface GridComposeInput {
   license?: string | null
   /** Return lines for the message column. The mailing panel stays blank. */
   returnAddress?: string | null
+  /** The cutout backdrop would not come off. Paint the original photograph as a cover. */
+  photoAsCover?: boolean
 }
 
 export interface GridCard {
@@ -61,7 +64,23 @@ export interface GridCard {
   panel: InchRect
 }
 
+/**
+ * A cutout that will not knock out should not stay a gray plate in the subject hole.
+ * The card becomes a full-bleed cover, with type on the scrim.
+ */
+export function rationaleForFailedCutout<T extends DesignRationale>(rationale: T): T {
+  if (rationale.grid.intentional_break !== "integrated") return rationale
+  return {
+    ...rationale,
+    grid: { ...rationale.grid, name: "full-bleed-plus-panel", intentional_break: "full-bleed" },
+    photo_brief: { ...rationale.photo_brief, placement: "full_bleed" },
+  }
+}
+
 export function composeGridCard(input: GridComposeInput): GridCard {
+  if (input.photoAsCover && input.rationale.grid.intentional_break === "integrated") {
+    return composeGridCard({ ...input, rationale: rationaleForFailedCutout(input.rationale), photoAsCover: false })
+  }
   const trim = trimInches(input.rationale.format.trim)
   const pairing: FontPairingId = input.rationale.font_pairing
     ?? (input.rationale.vertical === "medicare_insurance" ? "letter" : "trade")
@@ -77,7 +96,8 @@ export function composeGridCard(input: GridComposeInput): GridCard {
   const darkField = mode === "dark-offer-field"
   const onPhotograph = mode === "full-bleed"
   const panelFill = darkField ? palette.field : paper
-  const typeBackdrop = onPhotograph ? (seat?.ink === "dark" ? "#F4F1EA" : "#141414") : panelFill
+  const scrimFill = "#14120F"
+  const typeBackdrop = onPhotograph ? scrimFill : panelFill
   const ink = inkForBackground(typeBackdrop)
   const accent = input.rationale.palette.accent_hex
   const responseOnPhoto = mode === "type-led"
@@ -160,12 +180,12 @@ export function composeGridCard(input: GridComposeInput): GridCard {
   if (responseBand) {
     shapes.push({ id: "response-band", role: "band", rect: responseBand, fill: responseFill })
   }
-  if (seat?.scrim) {
+  if (onPhotograph || seat?.scrim) {
     shapes.push({
       id: "type-scrim",
       role: "local-scrim",
       rect: regions.panel,
-      fill: seat.ink === "dark" ? "#F7F4EE" : "#14120F",
+      fill: onPhotograph ? scrimFill : seat?.ink === "dark" ? "#F7F4EE" : scrimFill,
     })
   }
 
@@ -199,7 +219,7 @@ export function composeGridCard(input: GridComposeInput): GridCard {
     ].filter((item) => item.length > 0),
   }
 
-  const back = paintBack(input, palette, pairing, ink, clean(input.businessName), phone, website)
+  const back = paintBack(input, palette, pairing, backInkFor(palette), clean(input.businessName), phone, website)
 
   const headlineText = texts.find((text) => text.role === "headline")
   return finishCard({
@@ -457,7 +477,19 @@ function shiftFitted(text: FittedText, shift: number): FittedText {
   return { ...text, rect: { ...text.rect, y: round2(text.rect.y - shift) } }
 }
 
-function shrinkToInk(text: FittedText, pairing: FontPairingId): FittedText {
+function clampToBox(text: FittedText, box: InchRect): FittedText {
+  return {
+    ...text,
+    rect: {
+      x: box.x,
+      y: box.y,
+      w: round2(Math.min(text.rect.w, box.w)),
+      h: round2(Math.min(Math.max(0.16, text.rect.h), box.h)),
+    },
+  }
+}
+
+function shrinkToInk(text: FittedText, pairing: FontPairingId, keepWidth = false): FittedText {
   if (!text.text || text.lines.length === 0) return text
   const em = text.font === "display" ? PAIRING_MEASURE[pairing].display : PAIRING_MEASURE[pairing].text
   const factor = paintedLineFactor(text)
@@ -473,7 +505,7 @@ function shrinkToInk(text: FittedText, pairing: FontPairingId): FittedText {
     rect: {
       x: text.rect.x,
       y: text.rect.y,
-      w: round2(Math.min(text.rect.w, width + 0.04)),
+      w: keepWidth ? text.rect.w : round2(Math.min(text.rect.w, width + 0.04)),
       h: round2(Math.max(0.16, painted * 1.04)),
     },
   }
@@ -640,51 +672,60 @@ function composeOfferStrip(
   }
   const safeBottom = trim.h - SAFE_IN
   const innerBottom = round2(Math.min(band.y + band.h - 0.08, safeBottom))
+  const phoneW = 2.15
+  const phoneH = 0.34
+  const webH = 0.26
+  const gutter = 0.16
   const qrRect: InchRect = {
     x: round2(trim.w - SAFE_IN - QR_IN),
-    y: round2(hvacBand ? innerBottom - QR_IN : Math.min(band.y + 0.28, safeBottom - QR_IN)),
+    y: round2(innerBottom - QR_IN),
     w: QR_IN,
     h: QR_IN,
   }
-  const phoneW = 2.15
-  const phoneX = round2(qrRect.x - phoneW - 0.12)
+  const phoneX = round2(qrRect.x - phoneW - gutter)
   const offerX = SAFE_IN
   const offerW = round2(phoneX - offerX - 0.14)
   const offerColor = contrastRatio(accent, bandFill) >= 4.5 ? accent : bandInk
   const joinedOffer = hvacOfferPhrase(input.rationale.vertical, offerParts.numeral, offerParts.rest)
   const phone = clean(input.spec.phone) || ""
   const website = displayHost(input.spec.website || input.spec.qrDestination || "")
-  const webH = 0.26
-  const phoneH = 0.34
-  const websiteY = hvacBand ? round2(innerBottom - webH) : 0
-  const phoneY = hvacBand ? round2(websiteY - 0.06 - phoneH) : round2(qrRect.y + (QR_IN - phoneH) / 2)
-  const offerTop = round2(band.y + 0.12)
-  const offerH = hvacBand ? round2(Math.max(0.48, phoneY - offerTop - 0.06)) : joinedOffer ? 1.05 : 0.7
-  const offerLine = shrinkToInk(fitText({
+  const websiteY = round2(innerBottom - webH)
+  const phoneY = hvacBand
+    ? round2(websiteY - 0.06 - phoneH)
+    : round2(qrRect.y + (QR_IN - phoneH) / 2)
+  const offerTop = round2(band.y + 0.1)
+  const restH = !hvacBand && offerParts.rest && !joinedOffer ? 0.3 : 0
+  const offerLimit = hvacBand ? round2(phoneY - 0.06) : round2(websiteY - 0.08 - restH - (restH ? 0.04 : 0))
+  const offerH = round2(Math.max(0.42, offerLimit - offerTop))
+  const offerMax = hvacBand || joinedOffer
+    ? joinedOffer ? 26 : Math.max(36, sizes.offer)
+    : roundPt(Math.min(sizes.offer, Math.max(16, (offerH / 1.05) * 72)))
+  const offerMin = hvacBand || joinedOffer ? (joinedOffer ? 16 : Math.max(22, sizes.headline * 1.4)) : 12
+  const offerLine = clampToBox(shrinkToInk(fitText({
     text: joinedOffer || offerParts.numeral,
     rect: { x: offerX, y: offerTop, w: offerW, h: offerH },
     role: "offer",
     pairing,
     color: offerColor,
-    minPt: joinedOffer ? 16 : Math.max(22, sizes.headline * 1.4),
-    maxPt: joinedOffer ? 26 : Math.max(36, sizes.offer),
-  }), pairing)
+    minPt: Math.min(offerMin, offerMax),
+    maxPt: Math.max(offerMin, offerMax),
+  }), pairing), { x: offerX, y: offerTop, w: offerW, h: offerH })
   if (offerLine.text) texts.push(offerLine)
-  let offerBottom = offerLine.text ? offerLine.rect.y + offerLine.rect.h : band.y + 0.2
+  const offerBottom = offerLine.text ? offerLine.rect.y + offerLine.rect.h : band.y + 0.2
   if (offerParts.rest && !joinedOffer) {
-    const rest = shrinkToInk(fitText({
+    const restBox: InchRect = hvacBand
+      ? { x: offerX, y: round2(offerBottom + 0.02), w: offerW, h: 0.34 }
+      : { x: offerX, y: round2(websiteY - 0.06 - restH), w: offerW, h: restH || 0.3 }
+    const rest = clampToBox(shrinkToInk(fitText({
       text: offerParts.rest,
-      rect: { x: offerX, y: round2(offerBottom + 0.02), w: offerW, h: 0.34 },
+      rect: restBox,
       role: "body",
       pairing,
       color: bandInk,
-      minPt: 12,
+      minPt: 11,
       maxPt: 15,
-    }), pairing)
-    if (rest.text) {
-      texts.push(rest)
-      offerBottom = rest.rect.y + rest.rect.h
-    }
+    }), pairing), restBox)
+    if (rest.text) texts.push(rest)
   }
   const phoneText = shrinkToInk(fitText({
     text: phone,
@@ -694,21 +735,17 @@ function composeOfferStrip(
     color: bandInk,
     minPt: trim.h >= 6 ? 14 : 13,
     maxPt: 18,
-  }), pairing)
-  const websiteText = shrinkToInk(fitText({
+  }), pairing, true)
+  const websiteBox: InchRect = { x: offerX, y: websiteY, w: offerW, h: webH }
+  const websiteText = clampToBox(shrinkToInk(fitText({
     text: website,
-    rect: {
-      x: offerX,
-      y: hvacBand ? websiteY : round2(Math.min(offerBottom + 0.04, safeBottom - webH)),
-      w: offerW,
-      h: webH,
-    },
+    rect: websiteBox,
     role: "label",
     pairing,
     color: bandInk,
     minPt: 9,
     maxPt: 12,
-  }), pairing)
+  }), pairing), websiteBox)
   const creamTexts = texts.filter((text) => text.rect.y + text.rect.h <= band.y - 0.05)
   const creamBottom = creamTexts.reduce((bottom, text) => Math.max(bottom, text.rect.y + text.rect.h), column.y)
   const plate: InchRect = hvacBand
@@ -763,6 +800,12 @@ function composeOfferStrip(
   }, input)
 }
 
+/** The back is cream paper. Front ink is often white, and white on cream reads as a blank back. */
+function backInkFor(palette: VerticalPalette): string {
+  const paper = isLight(palette.paper) ? palette.paper : "#F4F1EA"
+  return inkForBackground(paper)
+}
+
 function paintBack(
   input: GridComposeInput,
   palette: VerticalPalette,
@@ -777,15 +820,15 @@ function paintBack(
   return composeBack({
     style,
     photoSubject,
+    ink: style === "soft-fade" ? ink : backInkFor(palette),
     trim: input.rationale.format.trim,
     geometry: input.rationale.format.trim === "6x9" ? buildPostcard6x9PrintSpec() : buildPostcard5x8PrintSpec(),
     palette,
     pairing,
-    ink,
     businessName,
     phone,
     website,
-    proof: backProof(input.rationale.trust.back_only[0], clean(input.spec.offer)),
+    proof: fallbackBackProof(input.rationale.trust.back_only[0], clean(input.spec.offer)),
     disclaimer: input.disclaimer ?? null,
     complianceMark: input.complianceMark ?? null,
     addressSide: input.spec.addressSide,
@@ -901,6 +944,7 @@ function composeBackRaw(input: {
 }
 
 export function trimInches(size: TrimSize): { w: number; h: number } {
+  if (size === "6x11") return { w: 11, h: 6 }
   return size === "6x9" ? { w: 9, h: 6 } : { w: 8, h: 5 }
 }
 
@@ -989,23 +1033,36 @@ export function textInsideSafe(rect: InchRect, size: TrimSize): boolean {
   )
 }
 
+/** True when compositionMode will paint this break instead of the overlapping-card fallback. */
+export function supportsCompositionMode(mode: string): mode is CompositionMode {
+  return supportsCompositionBreak(mode)
+}
+
+/**
+ * A model often writes the break as a sentence. Map the obvious ones onto a
+ * mode the painter knows. Anything else stays free text and fails validation.
+ */
+export function mapCompositionMode(text: string): CompositionMode | null {
+  const compact = text.trim().toLowerCase().replace(/[\s_]+/g, "-")
+  if (supportsCompositionMode(compact)) return compact
+  const raw = text.trim().toLowerCase()
+  if (/full[-\s]?bleed/.test(raw)) return "full-bleed"
+  if (/overlap/.test(raw)) return "overlapping-card"
+  if (/type[-\s]?led/.test(raw)) return "type-led"
+  if (/calm/.test(raw)) return "calm-column"
+  if (/dark/.test(raw) && /(panel|field|band|third|bar)/.test(raw)) return "dark-offer-field"
+  if (/cut-?out|integrated|open canvas/.test(raw)) return "integrated"
+  if (/\bpanel\b|\bcolumn\b/.test(raw)) return "panel"
+  return null
+}
+
 export function compositionMode(rationale: DesignRationale): CompositionMode {
   const mode = rationale.grid.intentional_break
-  if (
-    mode === "integrated" ||
-    mode === "full-bleed" ||
-    mode === "panel" ||
-    mode === "dark-offer-field" ||
-    mode === "overlapping-card" ||
-    mode === "type-led" ||
-    mode === "calm-column"
-  ) {
-    // Owner votes: split cream-panel fronts lose to full-bleed outcome photos.
-    // Only regulated pieces (Medicare) keep the calm paper column.
-    if ((mode === "panel" || mode === "calm-column") && rationale.vertical !== "medicare_insurance") return "full-bleed"
-    return mode
-  }
-  return "overlapping-card"
+  if (!supportsCompositionMode(mode)) return "overlapping-card"
+  // Owner votes: split cream-panel fronts lose to full-bleed outcome photos.
+  // Only regulated pieces (Medicare) keep the calm paper column.
+  if ((mode === "panel" || mode === "calm-column") && rationale.vertical !== "medicare_insurance") return "full-bleed"
+  return mode
 }
 
 /** A dark bar inside the photograph, tall enough for the phone, the code, and one URL line. */
@@ -1150,17 +1207,19 @@ function placeResponse(input: {
   urlMin?: number
 }): { qrRect: InchRect; phone: FittedText; website: FittedText; stackBottom: number; stackRoom: number } {
   const websiteH = input.website.trim() ? 0.26 : 0
-  const gap = input.website.trim() ? 0.08 : 0
+  const gap = input.website.trim() ? 0.1 : 0
   const includeQr = input.website.trim().length > 0
-  const rowH = includeQr ? QR_IN : 0.4
+  const phoneH = 0.4
+  const gutter = 0.2
+  const rowH = includeQr ? QR_IN : phoneH
   const lockupH = rowH + gap + websiteH
   const lockupTop = input.content.y + input.content.h - lockupH
   const qrRect: InchRect = includeQr
     ? { x: input.content.x, y: lockupTop, w: QR_IN, h: QR_IN }
     : { x: input.content.x, y: lockupTop, w: 0, h: 0 }
-  const textX = includeQr ? qrRect.x + qrRect.w + 0.12 : input.content.x
-  const textW = Math.max(0.8, input.content.x + input.content.w - textX)
-  const phoneH = 0.4
+  const textX = includeQr ? round2(qrRect.x + qrRect.w + gutter) : input.content.x
+  const textRight = input.content.x + input.content.w
+  const textW = Math.max(0.8, round2(textRight - textX))
   const phone = fitText({
     text: input.phone,
     rect: { x: textX, y: lockupTop + (rowH - phoneH) / 2, w: textW, h: phoneH },
@@ -1170,9 +1229,10 @@ function placeResponse(input: {
     minPt: 16,
     maxPt: input.content.w >= 6 ? 22 : 20,
   })
+  const websiteY = round2(lockupTop + rowH + gap)
   const website = fitText({
     text: input.website,
-    rect: { x: input.content.x, y: lockupTop + rowH + gap, w: input.content.w, h: websiteH || 0.05 },
+    rect: { x: input.content.x, y: websiteY, w: input.content.w, h: websiteH || 0.05 },
     role: "label",
     pairing: input.pairing,
     color: input.ink,
@@ -1460,14 +1520,6 @@ function trustLine(input: GridComposeInput): string {
   const line = input.rationale.trust.front_line
   if (/license/i.test(line)) return "Licensed and local"
   return "Local crew"
-}
-
-function backProof(line: string | undefined, offer: string): string {
-  const text = (line ?? "").replace(/\s+/g, " ").trim()
-  if (!text || /^one proof line$/i.test(text) || /^proof stays on this side$/i.test(text)) {
-    return offer || "The offer is on the front."
-  }
-  return text
 }
 
 function nameAlreadyOnCard(texts: Array<{ text: string }>, name: string): boolean {

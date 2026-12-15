@@ -8,18 +8,23 @@ import { campaignForCustomer } from "@/lib/campaign-creator/customer-campaign"
 import type { Campaign, CampaignBrief, CreativeSpec } from "@/lib/campaign-creator/types"
 import { createFileDocumentStore } from "@/lib/storage/document-store"
 
-import { directDesign, directionRecipe, sameComposition, usesSeparatedPanel } from "./art-director"
+import { coerceModelRationale, directDesign, directionRecipe, sameComposition, usesSeparatedPanel } from "./art-director"
 import { decodePng, knockOutPlainBackground, knockOutRgba, plainBackdropJpeg } from "./cutout"
+import { directorUser, schemaExample } from "./model"
 import { critiqueCard } from "./critic"
 import { BENCHMARK_BRIEFS } from "./benchmark"
-import { composeGridCard, paintedTextRects, rectsIntersect, textInsideSafe, URL_MIN_PT } from "./grid-composer"
+import { measureBackdropContrast } from "./backdrop"
+import { contrastRatio } from "./contrast"
+import { buildOpenAIImagePrompt } from "@/lib/campaign-creator/photography-shot-list"
+import { toImageBrief } from "@/lib/campaign-creator/image-brief"
+import { composeGridCard, paintedTextRects, rationaleForFailedCutout, rectsIntersect, textInsideSafe, URL_MIN_PT } from "./grid-composer"
 import {
   discoverLocalImages,
   loadSeedAnalyses,
   localReferenceRoot,
 } from "./library"
 import { criticUsesVision, directOneCard, directorMode } from "./pipeline"
-import { validateDesignRationale } from "./rationale"
+import { COMPOSITION_BREAKS, HERO_SCALES, OFFER_KINDS, PALETTE_EMOTIONS, PHOTO_MODES, validateDesignRationale, type DesignRationale } from "./rationale"
 import { citationsForDirection, selectReferences } from "./select"
 import { checkSimilarity } from "./similarity"
 import {
@@ -237,6 +242,178 @@ test("three directions do not share a grid and proportions", () => {
   }
 })
 
+test("a model plan changes the finished card only when grounding is on", () => {
+  const brief: CampaignBrief = {
+    goal: "Book roof inspections",
+    offer: "Free inspection",
+    phone: "(619) 555-0148",
+    website: "northline.example/book",
+    businessInfo: { name: "Northline Roofing" },
+    audience: { description: "Homeowners who have not had anyone on the roof" },
+  }
+  const selection = selectReferences([], brief)
+  const spec: CreativeSpec = {
+    headline: "Wind damage? Free roof check.",
+    offer: "Free inspection",
+    phone: brief.phone,
+    website: brief.website,
+    callToAction: "Call or scan to book",
+  }
+  const base = directDesign({ brief, selection, trim: "5x8", slot: 0, env: {} as NodeJS.ProcessEnv }).rationale
+  const model = structuredClone(base) as DesignRationale
+  model.focal_element = {
+    kind: "headline",
+    description: "The headline is the only type event, set in one color on open paper.",
+    visual_weight_pct: 40,
+    lead_modality: "type",
+    lead_modality_area_pct: 68,
+  }
+  model.grid = { name: "bands", alignment: "center", intentional_break: "type-led" }
+  model.scale_ratios = {
+    hero: "headline",
+    offer_to_headline_cap: 0.42,
+    headline_to_body_cap: 3.4,
+    offer_to_body: 1.6,
+    front_type_size_count: 3,
+  }
+  model.offer_treatment = {
+    ...model.offer_treatment,
+    kind: "headline_is_the_offer",
+    placement: "Under the headline, in the second color, with no tile behind it",
+  }
+  model.eye_path = { pattern: "F", stops: ["the headline", "the work on the roof", "the phone and the code"] }
+  const proposed = validateDesignRationale(model)
+  assert.equal(proposed.ok, true, proposed.ok ? "" : proposed.errors.join(" "))
+  const onEnv = { REFERENCE_IMAGE_GROUNDING: "on" } as unknown as NodeJS.ProcessEnv
+  const offEnv = {} as NodeJS.ProcessEnv
+  const savedGrounding = process.env.REFERENCE_IMAGE_GROUNDING
+  const savedPhoto = process.env.REFERENCE_PHOTO_REFERENCES
+  delete process.env.REFERENCE_IMAGE_GROUNDING
+  delete process.env.REFERENCE_PHOTO_REFERENCES
+  let implicit: ReturnType<typeof directDesign>
+  try {
+    implicit = directDesign({ brief, selection, trim: "5x8", slot: 0, proposed: model })
+  } finally {
+    if (savedGrounding === undefined) delete process.env.REFERENCE_IMAGE_GROUNDING
+    else process.env.REFERENCE_IMAGE_GROUNDING = savedGrounding
+    if (savedPhoto === undefined) delete process.env.REFERENCE_PHOTO_REFERENCES
+    else process.env.REFERENCE_PHOTO_REFERENCES = savedPhoto
+  }
+  const off = directDesign({ brief, selection, trim: "5x8", slot: 0, proposed: model, env: offEnv })
+  assert.equal(JSON.stringify(implicit.rationale), JSON.stringify(off.rationale))
+  assert.equal(implicit.source, off.source)
+  const recipe = directionRecipe({ brief, selection, trim: "5x8" }, 0)
+  assert.equal(off.source, "model")
+  assert.equal(off.rationale.grid.name, recipe.grid)
+  assert.equal(off.rationale.grid.intentional_break, recipe.mode)
+  assert.equal(off.rationale.grid.alignment, recipe.alignment)
+  assert.equal(off.rationale.scale_ratios.hero, recipe.hero)
+  assert.equal(off.rationale.focal_element.kind, recipe.hero === "offer" ? "offer_numeral" : "headline")
+  assert.equal(off.rationale.offer_treatment.kind, recipe.hero === "offer" ? "numeral_hero" : "headline_is_the_offer")
+  const on = directDesign({ brief, selection, trim: "5x8", slot: 0, proposed: model, env: onEnv })
+  assert.equal(on.source, "model")
+  assert.equal(on.rationale.grid.name, "bands")
+  assert.equal(on.rationale.grid.alignment, "center")
+  assert.equal(on.rationale.grid.intentional_break, "type-led")
+  assert.equal(on.rationale.scale_ratios.hero, "headline")
+  assert.equal(on.rationale.scale_ratios.offer_to_headline_cap, 0.42)
+  assert.equal(on.rationale.focal_element.kind, "headline")
+  assert.equal(on.rationale.focal_element.lead_modality, "type")
+  assert.equal(on.rationale.offer_treatment.kind, "headline_is_the_offer")
+  assert.equal(on.rationale.offer_treatment.placement, model.offer_treatment.placement)
+  assert.equal(on.rationale.eye_path.pattern, "F")
+  assert.notEqual(JSON.stringify(on.rationale), JSON.stringify(off.rationale))
+  const cardOn = composeGridCard({ rationale: on.rationale, spec, businessName: "Northline Roofing" })
+  const cardOff = composeGridCard({ rationale: off.rationale, spec, businessName: "Northline Roofing" })
+  assert.equal(cardOff.front.photos[0]?.treatment, "cutout")
+  assert.equal(cardOn.front.photos[0]?.treatment, "cover")
+  assert.equal(cardOn.front.shapes.some((shape) => shape.role === "band"), true)
+  assert.equal(cardOff.front.shapes.some((shape) => shape.role === "band"), false)
+  for (const slot of [1, 2]) {
+    const kept = directDesign({ brief, selection, trim: "5x8", slot, proposed: model, env: onEnv })
+    const rules = directDesign({ brief, selection, trim: "5x8", slot, env: onEnv })
+    assert.equal(kept.source, "rules")
+    assert.equal(kept.rationale.grid.name, rules.rationale.grid.name)
+    assert.equal(kept.rationale.grid.intentional_break, rules.rationale.grid.intentional_break)
+    assert.equal(kept.rationale.scale_ratios.hero, rules.rationale.scale_ratios.hero)
+    assert.equal(kept.rationale.offer_treatment.kind, rules.rationale.offer_treatment.kind)
+  }
+  const unsupported = structuredClone(model) as DesignRationale
+  unsupported.grid = { ...unsupported.grid, intentional_break: "none" }
+  const fallen = directDesign({ brief, selection, trim: "5x8", slot: 0, proposed: unsupported, env: onEnv })
+  assert.equal(fallen.rationale.grid.name, recipe.grid)
+  assert.equal(fallen.rationale.grid.intentional_break, recipe.mode)
+  assert.equal(fallen.rationale.scale_ratios.hero, recipe.hero)
+  const sentence = structuredClone(model) as DesignRationale
+  sentence.grid = { name: "bands", alignment: "center", intentional_break: "a solid dark panel cuts across the lower third" }
+  sentence.density_targets = { ...sentence.density_targets, boxed_modules_max: 1 as 3, starbursts_max: 0 as 1 }
+  assert.equal(validateDesignRationale(sentence).ok, false)
+  const spoken = directDesign({ brief, selection, trim: "5x8", slot: 0, proposed: sentence, env: onEnv })
+  assert.equal(spoken.source, "model")
+  assert.equal(spoken.rationale.grid.intentional_break, "dark-offer-field")
+  assert.equal(spoken.rationale.grid.name, "bands")
+  assert.equal(spoken.rationale.density_targets.boxed_modules_max, 3)
+  assert.equal(spoken.rationale.density_targets.starbursts_max, 1)
+  assert.equal((coerceModelRationale(sentence) as DesignRationale).grid.intentional_break, "dark-offer-field")
+})
+
+test("a medicare model plan still leaves the card calm and readable", () => {
+  const brief: CampaignBrief = {
+    goal: "Book a Medicare plan review",
+    offer: "Free plan review",
+    audience: { description: "People who want a local explanation of their choices" },
+  }
+  const selection = selectReferences([], brief)
+  const base = directDesign({ brief, selection, trim: "5x8", env: {} as NodeJS.ProcessEnv }).rationale
+  const model = structuredClone(base) as DesignRationale
+  model.palette = { ...model.palette, emotion: "urgency_real", accent_hex: "#F3F0E8" }
+  model.offer_treatment = { ...model.offer_treatment, expiry: "Act now", kind: "numeral_hero" }
+  model.scale_ratios = { ...model.scale_ratios, hero: "offer", offer_to_headline_cap: 1.8 }
+  model.grid = { name: "thirds", alignment: "left", intentional_break: "type-led" }
+  model.focal_element = { ...model.focal_element, kind: "offer_numeral", lead_modality: "offer_field" }
+  const proposed = validateDesignRationale(model)
+  assert.equal(proposed.ok, true, proposed.ok ? "" : proposed.errors.join(" "))
+  const directed = directDesign({
+    brief,
+    selection,
+    trim: "5x8",
+    proposed: model,
+    env: { REFERENCE_IMAGE_GROUNDING: "on" } as unknown as NodeJS.ProcessEnv,
+  })
+  assert.equal(directed.source, "model")
+  assert.equal(directed.rationale.palette.emotion, "compliance_calm")
+  assert.equal(directed.rationale.offer_treatment.expiry, "none")
+  assert.equal(directed.rationale.offer_treatment.kind, "concrete_step_no_discount")
+  assert.equal(directed.rationale.scale_ratios.hero, "headline")
+  assert.ok(directed.rationale.scale_ratios.offer_to_headline_cap < 1)
+  assert.ok(directed.rationale.palette.banned.some((item) => /eagle|notice/i.test(item)))
+  assert.notEqual(directed.rationale.palette.accent_hex.toLowerCase(), "#f3f0e8")
+  assert.equal(directed.rationale.grid.intentional_break, "type-led")
+  assert.equal(directed.rationale.grid.name, "thirds")
+})
+
+test("the director prompt shows a format example and the validator's allowed values", () => {
+  const brief: CampaignBrief = { goal: "Book roof inspections", offer: "Free inspection" }
+  const selection = selectReferences([], brief)
+  const example = schemaExample({ brief, selection, trim: "5x8" })
+  const prompt = directorUser(brief, selection, "5x8")
+  assert.ok(prompt.includes(example))
+  assert.match(example, /FORMAT EXAMPLE ONLY \(do not copy its layout choices\)/)
+  assert.match(example, new RegExp(`grid\\.intentional_break must be exactly one of ${COMPOSITION_BREAKS.join(", ")}`))
+  assert.match(example, /offer_to_body must be at least 1\.5/)
+  assert.match(example, new RegExp(`photo_brief\\.mode must be one of ${PHOTO_MODES.join(", ")}`))
+  assert.match(example, /type_pairing\.family_count must be 1 or 2/)
+  assert.match(example, new RegExp(`palette\\.emotion must be one of ${PALETTE_EMOTIONS.join(", ")}`))
+  assert.match(example, /boxed_modules_max must be 3 and starbursts_max must be 1/)
+  assert.match(example, /When the headline is the hero the offer stays smaller than the headline/)
+  assert.match(example, /eye_path needs a pattern and exactly three stops/)
+  assert.match(example, new RegExp(`scale_ratios\\.hero must be one of ${HERO_SCALES.join(", ")}`))
+  assert.match(example, new RegExp(`offer_treatment\\.kind must be one of ${OFFER_KINDS.join(", ")}`))
+  const parsed = JSON.parse(example.slice(example.indexOf("{")))
+  const validated = validateDesignRationale(parsed)
+  assert.equal(validated.ok, true, validated.ok ? "" : validated.errors.join(" "))
+})
+
 test("a flat backdrop knocks out and a real scene stays", () => {
   const jpeg = plainBackdropJpeg(48, 32, { x: 16, y: 8, w: 16, h: 14 })
   const knocked = knockOutPlainBackground(jpeg)
@@ -252,7 +429,112 @@ test("a flat backdrop knocks out and a real scene stays", () => {
   scene[corner + 1] = 20
   scene[corner + 2] = 30
   assert.equal(knockOutRgba(scene, 16, 16), null)
+  const gradient = gentleGrayGradient(40, 28)
+  const knockedGradient = knockOutRgba(gradient, 40, 28)
+  assert.ok(knockedGradient)
+  assert.equal(knockedGradient[3], 0)
+  const figure = (14 * 40 + 20) * 4
+  assert.equal(knockedGradient[figure], 12)
+  assert.equal(knockedGradient[figure + 1], 90)
+  assert.equal(knockedGradient[figure + 2], 200)
+  assert.equal(knockedGradient[figure + 3], 255)
+  assert.ok(transparentShare(knockedGradient) <= 0.7)
+  const flat = Buffer.alloc(40 * 30 * 4, 255)
+  for (let index = 0; index < flat.length; index += 4) {
+    flat[index] = 214
+    flat[index + 1] = 214
+    flat[index + 2] = 214
+  }
+  for (let y = 4; y < 26; y += 1) {
+    for (let x = 4; x < 36; x += 1) {
+      const index = (y * 40 + x) * 4
+      flat[index] = 20 + (x - 4)
+      flat[index + 1] = 30
+      flat[index + 2] = 40
+    }
+  }
+  const legacy = legacyCornerKnockOut(flat, 40, 30)
+  const current = knockOutRgba(flat, 40, 30)
+  assert.ok(legacy && current)
+  assert.ok(transparentShare(current) <= transparentShare(legacy) + 0.001)
+  assert.ok(transparentShare(current) <= 0.7)
+  const body = (15 * 40 + 20) * 4
+  assert.equal(current[body + 3], 255)
+  assert.equal(current[body], flat[body])
+  const horizon = Buffer.alloc(24 * 16 * 4, 255)
+  for (let y = 0; y < 16; y += 1) {
+    for (let x = 0; x < 24; x += 1) {
+      const index = (y * 24 + x) * 4
+      const sky = y < 8
+      horizon[index] = sky ? 90 : 40
+      horizon[index + 1] = sky ? 150 : 110
+      horizon[index + 2] = sky ? 210 : 35
+    }
+  }
+  assert.equal(knockOutRgba(horizon, 24, 16), null)
 })
+
+function gentleGrayGradient(width: number, height: number): Buffer {
+  const rgba = Buffer.alloc(width * height * 4, 255)
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const tx = x / (width - 1)
+      const ty = y / (height - 1)
+      const index = (y * width + x) * 4
+      rgba[index] = Math.round(204 + (245 - 204) * tx * ty)
+      rgba[index + 1] = Math.round(202 + (241 - 202) * tx * ty)
+      rgba[index + 2] = Math.round(201 + (238 - 201) * tx * ty)
+    }
+  }
+  for (let y = 4; y < height - 4; y += 1) {
+    for (let x = 4; x < width - 4; x += 1) {
+      const index = (y * width + x) * 4
+      rgba[index] = 12
+      rgba[index + 1] = 90
+      rgba[index + 2] = 200
+    }
+  }
+  return rgba
+}
+
+function transparentShare(rgba: Buffer): number {
+  let clear = 0
+  const pixels = rgba.length / 4
+  for (let index = 3; index < rgba.length; index += 4) {
+    if ((rgba[index] ?? 255) < 128) clear += 1
+  }
+  return clear / pixels
+}
+
+/** The previous corner matcher: one sample color, cleared only within 46. */
+function legacyCornerKnockOut(rgba: Buffer, width: number, height: number): Buffer | null {
+  const points = [
+    [2, 2],
+    [width - 3, 2],
+    [2, height - 3],
+    [width - 3, height - 3],
+  ]
+  const colors = points.map(([x, y]) => {
+    const index = ((y ?? 0) * width + (x ?? 0)) * 4
+    return [rgba[index] ?? 0, rgba[index + 1] ?? 0, rgba[index + 2] ?? 0]
+  })
+  const first = colors[0]
+  if (!first) return null
+  for (const color of colors) {
+    if (Math.abs(color[0]! - first[0]!) + Math.abs(color[1]! - first[1]!) + Math.abs(color[2]! - first[2]!) > 36) return null
+  }
+  const sample = [0, 1, 2].map((channel) => Math.round(colors.reduce((sum, color) => sum + (color[channel] ?? 0), 0) / colors.length))
+  const next = Buffer.from(rgba)
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const index = (y * width + x) * 4
+      const distance = Math.abs((next[index] ?? 0) - (sample[0] ?? 0)) + Math.abs((next[index + 1] ?? 0) - (sample[1] ?? 0)) + Math.abs((next[index + 2] ?? 0) - (sample[2] ?? 0))
+      if (distance < 28) next[index + 3] = 0
+      else if (distance < 46) next[index + 3] = Math.round((next[index + 3] ?? 255) * ((distance - 28) / 18))
+    }
+  }
+  return next
+}
 
 test("each direction cites different mailers from the library", () => {
   const records = loadSeedAnalyses().map((analysis) => ({
@@ -511,6 +793,195 @@ test("the benchmark set is the eight briefs and scores stay off the customer cam
   assert.equal(customer.creative.directions[0]?.research?.quality, undefined)
   assert.ok(customer.creative.directions[0]?.spec.designRationale)
 })
+
+test("every composition keeps readable type, a real back, and response devices apart", () => {
+  const roofing = structuredClone(roofingExample) as DesignRationale
+  const spec: CreativeSpec = {
+    headline: "The roof can wait one more storm.",
+    subheadline: "A short visit tells you what the wind did.",
+    offer: "Free inspection this month",
+    phone: "(619) 555-0148",
+    website: "https://northline.example/book",
+    callToAction: "Call or scan",
+    imageryRole: "neighborhood",
+    leadJob: "offer",
+    layoutVariant: "image_grounded",
+    visualDirection: "A person on a coastal trail, smiling on a bright hike with the ocean behind them and no dental office in sight.",
+  }
+  const pale = { rgba: Buffer.alloc(32 * 20 * 4, 245), width: 32, height: 20 }
+  const sizes = ["5x8", "6x9", "6x11"] as const
+  for (const mode of COMPOSITION_BREAKS) {
+    for (const trim of sizes) {
+      const rationale = structuredClone(roofing)
+      rationale.format = { trim, orientation: "landscape" }
+      rationale.grid = { ...rationale.grid, intentional_break: mode }
+      rationale.scale_ratios = { ...rationale.scale_ratios, hero: "headline", offer_to_headline_cap: 0.5 }
+      const card = composeGridCard({ rationale, spec, businessName: "Northline Roofing" })
+      const response = responseBoxes(card.front)
+      for (let index = 0; index < response.length; index += 1) {
+        for (let other = index + 1; other < response.length; other += 1) {
+          assert.equal(
+            rectsIntersect(response[index]!.rect, response[other]!.rect),
+            false,
+            `${mode} ${trim} ${response[index]!.role} overlaps ${response[other]!.role}`
+          )
+        }
+      }
+      assert.ok(card.back.texts.some((text) => text.text.trim().length > 0), `${mode} ${trim} back`)
+      const paper = card.back.palette.paper
+      for (const text of card.back.texts) {
+        if (!text.text.trim()) continue
+        assert.ok(contrastRatio(text.color, paper) >= 4.5, `${mode} ${trim} back ${text.role} ${text.color} on ${paper}`)
+      }
+      if (mode === "full-bleed" || mode === "panel") {
+        const contrast = measureBackdropContrast(card, pale)
+        assert.ok(contrast.worst >= 4.5, `${mode} ${trim} photo contrast ${contrast.worst}`)
+        assert.equal(contrast.failing.length, 0)
+      }
+    }
+  }
+  const quote = "A written auto insurance quote"
+  for (const trim of sizes) {
+    const integrated = structuredClone(roofing)
+    integrated.format = { trim, orientation: "landscape" }
+    integrated.vertical = "general_local_service"
+    integrated.grid = { ...integrated.grid, intentional_break: "integrated" }
+    integrated.scale_ratios = { ...integrated.scale_ratios, hero: "offer", offer_to_headline_cap: 1.8 }
+    const card = composeGridCard({
+      rationale: rationaleForFailedCutout(integrated),
+      spec: { ...spec, headline: "Your rate, in writing", offer: quote },
+      businessName: "Northline Insurance",
+    })
+    assert.ok(card.front.shapes.some((shape) => shape.role === "band"), `${trim} failed cutout uses the band`)
+    const devices = [
+      ...responseBoxes(card.front),
+      ...card.front.texts
+        .filter((text) => (text.role === "offer" || text.role === "body") && text.text.trim())
+        .map((text) => ({ role: text.role, rect: text.rect })),
+    ]
+    for (let index = 0; index < devices.length; index += 1) {
+      for (let other = index + 1; other < devices.length; other += 1) {
+        assert.equal(
+          rectsIntersect(devices[index]!.rect, devices[other]!.rect),
+          false,
+          `${trim} fallback ${devices[index]!.role} overlaps ${devices[other]!.role}`
+        )
+      }
+    }
+    const band = card.front.shapes.find((shape) => shape.role === "band")
+    assert.ok(band)
+    for (const text of card.front.texts.filter((item) => item.role === "offer" && item.text.trim())) {
+      assert.equal(text.overflows, false, `${trim} offer overflows`)
+      assert.ok(text.rect.y + text.rect.h <= band.rect.y + band.rect.h + 0.02, `${trim} offer leaves the band`)
+    }
+    assert.match(card.front.texts.map((text) => text.text).join(" "), /written auto insurance quote/i)
+  }
+  const bare = structuredClone(roofing)
+  bare.format = { trim: "5x8", orientation: "landscape" }
+  bare.grid = { ...bare.grid, intentional_break: "full-bleed" }
+  bare.scale_ratios = { ...bare.scale_ratios, hero: "headline", offer_to_headline_cap: 0.5 }
+  const unbacked = composeGridCard({ rationale: bare, spec, businessName: "Northline Roofing" })
+  unbacked.front = { ...unbacked.front, shapes: unbacked.front.shapes.filter((shape) => shape.role !== "local-scrim") }
+  const missed = measureBackdropContrast(unbacked, pale)
+  assert.ok(missed.worst < 4.5)
+})
+
+test("every mode's photo prompt names the brief subject, not a borrowed trail", () => {
+  const roofing = structuredClone(roofingExample) as DesignRationale
+  const campaign: CampaignBrief = {
+    goal: "Book a dental cleaning",
+    offer: "A new-patient cleaning",
+    businessInfo: { name: "Elm Dental" },
+    audience: { description: "Families" },
+  }
+  for (const mode of COMPOSITION_BREAKS) {
+    const rationale = structuredClone(roofing)
+    rationale.vertical = "general_local_service"
+    rationale.grid = { ...rationale.grid, intentional_break: mode }
+    const spec: CreativeSpec = {
+      headline: "The visit you keep putting off",
+      offer: "A new-patient cleaning",
+      imageryRole: "neighborhood",
+      leadJob: "offer",
+      layoutVariant: "image_grounded",
+      visualDirection: "A person on a coastal trail, smiling on a bright hike with the ocean behind them.",
+      designRationale: rationale,
+    }
+    const brief = toImageBrief(spec, {
+      campaign,
+      variationKey: mode,
+      researchPhotoNote: "A person on a coastal trail, bright hike, borrowed from another mailer.",
+    })
+    assert.ok(brief)
+    const prompt = buildOpenAIImagePrompt(brief)
+    assert.match(prompt, /A new-patient cleaning/)
+    assert.match(prompt, /dental/i)
+    assert.doesNotMatch(prompt, /coastal trail|bright hike/i)
+  }
+})
+
+test("a design-slot note is not printed as the back copy", () => {
+  const roofing = structuredClone(roofingExample) as DesignRationale
+  roofing.format = { trim: "5x8", orientation: "landscape" }
+  const notes = [
+    "one before-and-after proof photo",
+    "a short proof line about workmanship, no invented count or testimonial",
+    "short list of coverage talking points",
+    "required Medicare disclaimer and licensing language",
+    "what the visit includes",
+    "one job photo sequence",
+  ]
+  const offer = "A written auto insurance quote"
+  for (const note of notes) {
+    const rationale = structuredClone(roofing)
+    rationale.trust = { ...rationale.trust, back_only: [note, "the same phone"] }
+    const card = composeGridCard({
+      rationale,
+      spec: { headline: "Your rate, in writing", offer, phone: "(619) 555-0148", website: "northline.example" },
+      businessName: "Northline Insurance",
+      disclaimer: "Not connected with or endorsed by the U.S. government or the federal Medicare program.",
+    })
+    const spoken = card.back.texts.map((text) => text.text).join(" ")
+    assert.equal(spoken.includes(note), false, note)
+    assert.match(spoken, /written auto insurance quote/i, note)
+    assert.match(spoken, /Not connected with or endorsed/)
+  }
+  const kept = structuredClone(roofing)
+  kept.trust = { ...kept.trust, back_only: ["Family owned, and the crew lives in this county."] }
+  const card = composeGridCard({
+    rationale: kept,
+    spec: { headline: "Your rate, in writing", offer, phone: "(619) 555-0148", website: "northline.example" },
+    businessName: "Northline Insurance",
+  })
+  assert.match(card.back.texts.map((text) => text.text).join(" "), /Family owned, and the crew lives in this county/)
+})
+
+test("a failed cutout becomes a cover photograph instead of a gray plate in the subject hole", () => {
+  const roofing = structuredClone(roofingExample) as DesignRationale
+  roofing.format = { trim: "5x8", orientation: "landscape" }
+  roofing.grid = { ...roofing.grid, intentional_break: "integrated" }
+  const spec: CreativeSpec = {
+    headline: "Wind damage? Free roof check.",
+    offer: "Free inspection",
+    phone: "(619) 555-0148",
+    website: "northline.example/book",
+  }
+  const switched = rationaleForFailedCutout(roofing)
+  assert.equal(switched.grid.intentional_break, "full-bleed")
+  const card = composeGridCard({ rationale: switched, spec, businessName: "Northline Roofing", photoAsCover: true })
+  assert.equal(card.front.photos.some((slot) => slot.treatment === "cutout"), false)
+  assert.equal(card.front.photos.some((slot) => slot.treatment === "cover"), true)
+  assert.ok(card.front.photos.some((slot) => slot.rect.w >= 7))
+})
+
+function responseBoxes(plan: Parameters<typeof paintedTextRects>[0]): Array<{ role: string; rect: { x: number; y: number; w: number; h: number } }> {
+  const lock = plan.lockup
+  const items: Array<{ role: string; rect: { x: number; y: number; w: number; h: number } }> = []
+  if (lock && lock.qrRect.w > 0.05) items.push({ role: "qr", rect: lock.qrRect })
+  if (lock?.phone?.text) items.push({ role: "phone", rect: lock.phone.rect })
+  if (lock?.website?.text) items.push({ role: "url", rect: lock.website.rect })
+  return items
+}
 
 function intersectingPairs(plan: Parameters<typeof paintedTextRects>[0]): string[] {
   const boxes = paintedTextRects(plan)

@@ -10,6 +10,7 @@ import type { CampaignBrief } from "@/lib/campaign-creator/types"
 import { createFileDocumentStore } from "@/lib/storage/document-store"
 
 import { isForbiddenResearchPath } from "../forbidden-path"
+import { c3poFrontTarget } from "./c3po-path"
 import { citationsForDirection } from "../select"
 import { entriesFromMandoIndex, entriesFromPhysicalTree, syncReferenceLibraries } from "../sync"
 import { photoModelInput } from "@/lib/campaign-creator/replicate-image-generation"
@@ -28,6 +29,17 @@ const briefs: Record<string, CampaignBrief> = {
   spa: { goal: "Book a med spa visit", offer: "A consultation", businessInfo: { name: "Lumen Med Spa" } },
   dental: { goal: "Book a dental cleaning", offer: "A new-patient cleaning", businessInfo: { name: "Elm Dental" } },
 }
+
+test("c3poFront accepts ../ pointers inside assets and rejects private and _not_mailer escapes", () => {
+  assert.equal(c3poFrontTarget("PM-047", "../../_by_sha256/abc.jpg"), "assets/_by_sha256/abc.jpg")
+  assert.equal(c3poFrontTarget("PM-012", "../PM-066/front-01.jpg"), "assets/physical/PM-066/front-01.jpg")
+  assert.equal(c3poFrontTarget("PM-060", "../../_by_sha256/abc.jpg"), null)
+  assert.equal(c3poFrontTarget("NM-001", "../../_by_sha256/abc.jpg"), null)
+  assert.equal(c3poFrontTarget("PM-047", "../../private/secret.jpg"), null)
+  assert.equal(c3poFrontTarget("PM-047", "../../_not_mailer/x.jpg"), null)
+  assert.equal(c3poFrontTarget("PM-047", "../../../../../../etc/passwd"), null)
+  assert.equal(c3poFrontTarget("../private", "../../_by_sha256/abc.jpg"), null)
+})
 
 test("private folders, not-mailers, and their ids are blocked in the loader", () => {
   assert.equal(isForbiddenResearchPath("private/PM-001/front.jpg"), true)

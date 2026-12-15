@@ -12,12 +12,12 @@ import { renderPostcardPrintPdf } from "@/lib/print-spec/render-campaign-postcar
 import { renderStudioDesignPdf, renderTemplatedPostcardPdf, selectPrintDesign } from "@/lib/print-spec/render-template-postcard-pdf"
 import { composeRoofingProCard } from "@/lib/roofing-pro/compose"
 import { isRoofingProTemplate } from "@/lib/roofing-pro/ids"
-import { composeGridCard } from "@/lib/design-intelligence/grid-composer"
+import { composeGridCard, rationaleForFailedCutout } from "@/lib/design-intelligence/grid-composer"
 import { isDesignRationale } from "@/lib/design-intelligence/rationale"
 import { isPostcardTemplate, isVerticalPalette } from "@/lib/postcard-layouts/ids"
 
 import { isSoftFadeBack } from "@/lib/campaign-creator/address-side-layout"
-import { loadFinalPostcardPhoto } from "./load-print-photo"
+import { loadFinalPostcardPhoto, loadPrintPhotoFrame } from "./load-print-photo"
 
 /**
  * The print file for an AI-designed postcard: page 1 is the front, page 2 the back.
@@ -29,6 +29,7 @@ export async function renderAiPrintFile(campaign: Campaign): Promise<{
   size: "5x8" | "6x9"
 }> {
   const photo = await loadFinalPostcardPhoto(campaign)
+  const photoFrame = await loadPrintPhotoFrame(campaign)
   const logo = await loadCustomerLogo(campaign)
   const templateId = campaign.mailPiece?.spec.layoutHints?.templateId
   const paletteId = campaign.mailPiece?.spec.layoutHints?.verticalPalette
@@ -52,7 +53,7 @@ export async function renderAiPrintFile(campaign: Campaign): Promise<{
       })
     : isDesignRationale(rationale)
     ? composeGridCard({
-        rationale,
+        rationale: photoFrame === "cover" ? rationaleForFailedCutout(rationale) : rationale,
         spec: campaign.mailPiece?.spec ?? {},
         businessName: copy.businessName,
         disclaimer: copy.disclaimer,

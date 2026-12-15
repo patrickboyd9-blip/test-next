@@ -187,7 +187,7 @@ export async function rankCandidates(input: {
   const gold = goldExpectationFromHits(libraryHits)
   const guidance = [guidanceFromRetrieval(retrieved, signals), formatArtDirectorEvidence(libraryHits)].filter((line) => line.trim()).join("\n")
   const costs: TokenCost[] = []
-  let base = directDesign({ brief: input.brief, selection, trim: input.trim, layoutTune: libraryTune ?? undefined }).rationale
+  let base = directDesign({ brief: input.brief, selection, trim: input.trim, layoutTune: libraryTune ?? undefined, env }).rationale
   if (directorMode(env) === "model") {
     const model = await requestModelRationale({
       brief: input.brief,
@@ -206,7 +206,7 @@ export async function rankCandidates(input: {
     }
     costs.push(note)
     logTokenCost(note)
-    base = directDesign({ brief: input.brief, selection, trim: input.trim, proposed: model.rationale, layoutTune: libraryTune ?? undefined }).rationale
+    base = directDesign({ brief: input.brief, selection, trim: input.trim, proposed: model.rationale, layoutTune: libraryTune ?? undefined, env }).rationale
   } else {
     const rules = emptyCost("board", "art-director")
     costs.push(rules)

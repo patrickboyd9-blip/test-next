@@ -91,7 +91,7 @@ export async function directOneCard(input: {
     logTokenCost(rules)
   }
   const viewed = await viewSelection(records, shownSelection(selection, input.brief, cited, env), env)
-  const directed = directDesign({ brief: input.brief, selection, trim, proposed, slot: 0, layoutTune: tune ?? undefined })
+  const directed = directDesign({ brief: input.brief, selection, trim, proposed, slot: 0, layoutTune: tune ?? undefined, env })
   const repaired = repairCard({
     brief: input.brief,
     spec: input.spec,
@@ -253,7 +253,7 @@ export async function applyDesignIntelligence(
     const cost = usageCost("generation", "art-director", model.usage, env)
     costs.push(cost)
     logTokenCost(cost)
-    leadRationale = directDesign({ brief, selection, trim, proposed: model.rationale, layoutTune: tune ?? undefined }).rationale
+    leadRationale = directDesign({ brief, selection, trim, proposed: model.rationale, layoutTune: tune ?? undefined, env }).rationale
   }
 
   const directions: GenerateDirectionsResult["directions"] = []
@@ -275,6 +275,7 @@ export async function applyDesignIntelligence(
       proposed: index === leadIndex ? leadRationale ?? undefined : undefined,
       slot,
       layoutTune: tune ?? undefined,
+      env,
     }).rationale
     let directed = repairCard({
       brief,

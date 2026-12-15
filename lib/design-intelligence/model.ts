@@ -1,7 +1,21 @@
 import type { CampaignBrief } from "@/lib/campaign-creator/types"
 
+import { rulesRationale } from "./art-director"
 import { readSeedText } from "./library"
-import type { TrimSize } from "./rationale"
+import {
+  BOXED_MODULES_MAX,
+  COMPOSITION_BREAKS,
+  EYE_PATHS,
+  GRID_NAMES,
+  HERO_SCALES,
+  OFFER_KINDS,
+  PALETTE_EMOTIONS,
+  PHOTO_MODES,
+  PHOTO_PLACEMENTS,
+  SCRIPT_ROLES,
+  STARBURSTS_MAX,
+  type TrimSize,
+} from "./rationale"
 import type { ReferenceSelection } from "./select"
 
 /**
@@ -163,7 +177,7 @@ function directorSystem(): string {
   ].join("\n\n")
 }
 
-function directorUser(
+export function directorUser(
   brief: CampaignBrief,
   selection: ReferenceSelection,
   trim: TrimSize,
@@ -188,7 +202,35 @@ function directorUser(
     lines.push("Retrieved principles for this brief. Reason from these. Do not cite anything that is not in this list.")
     lines.push(guidance.trim())
   }
+  lines.push(schemaExample({ brief, selection, trim }))
   return lines.join("\n")
+}
+
+/**
+ * The rules-path rationale, labeled so the model copies the shape and not the layout.
+ * Allowed hero and offer values are the same lists the validator accepts.
+ */
+export function schemaExample(input: {
+  brief: CampaignBrief
+  selection: ReferenceSelection
+  trim: TrimSize
+}): string {
+  const example = rulesRationale({ brief: input.brief, selection: input.selection, trim: input.trim })
+  return [
+    "FORMAT EXAMPLE ONLY (do not copy its layout choices).",
+    `grid.intentional_break must be exactly one of ${COMPOSITION_BREAKS.join(", ")}. Do not describe the break in a sentence.`,
+    `grid.name must be one of ${GRID_NAMES.join(", ")}. grid.alignment must be left or center.`,
+    `palette.emotion must be one of ${PALETTE_EMOTIONS.join(", ")}.`,
+    `density_targets.boxed_modules_max must be ${BOXED_MODULES_MAX} and starbursts_max must be ${STARBURSTS_MAX}.`,
+    "When the headline is the hero the offer stays smaller than the headline.",
+    "offer_to_body must be at least 1.5. headline_to_body_cap must be at least 2.5. When the offer is the hero, offer_to_headline_cap must be at least 1.6.",
+    `eye_path needs a pattern and exactly three stops. pattern must be one of ${EYE_PATHS.join(", ")}.`,
+    `scale_ratios.hero must be one of ${HERO_SCALES.join(", ")}.`,
+    `offer_treatment.kind must be one of ${OFFER_KINDS.join(", ")}.`,
+    `photo_brief.mode must be one of ${PHOTO_MODES.join(", ")}. photo_brief.placement must be one of ${PHOTO_PLACEMENTS.join(", ")}. subject, crop, gaze, and lighting are required strings.`,
+    `type_pairing.family_count must be 1 or 2. display and body are required strings. script_role must be one of ${SCRIPT_ROLES.join(", ")}.`,
+    JSON.stringify(example, null, 2),
+  ].join("\n")
 }
 
 async function imageBlocks(selection: ReferenceSelection, env: NodeJS.ProcessEnv) {

@@ -10,7 +10,9 @@ import {
   type ImageGenerationOptions,
 } from "./image-generation"
 import { fingerprintForSpec, imageBriefContextFor } from "./studio-image-fingerprint"
+import { decodePng, encodePng, knockOutRgba } from "@/lib/design-intelligence/cutout"
 import {
+  assetForLayout,
   scheduleAfterResponse,
   studioImageFileBase,
   syncStudioDirectionImages,
@@ -88,6 +90,60 @@ const brief: CampaignBrief = {
   goal: "Book roof inspections",
   businessInfo: { name: "Summit Roofing", address: "Denver, CO" },
 }
+
+test("a cutout slot drops a gray plate without another image call", () => {
+  const width = 40
+  const height = 28
+  const gradient = Buffer.alloc(width * height * 4, 255)
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const tx = x / (width - 1)
+      const ty = y / (height - 1)
+      const index = (y * width + x) * 4
+      gradient[index] = Math.round(204 + (245 - 204) * tx * ty)
+      gradient[index + 1] = Math.round(202 + (241 - 202) * tx * ty)
+      gradient[index + 2] = Math.round(201 + (238 - 201) * tx * ty)
+    }
+  }
+  for (let y = 10; y < 20; y += 1) {
+    for (let x = 12; x < 28; x += 1) {
+      const index = (y * width + x) * 4
+      gradient[index] = 12
+      gradient[index + 1] = 90
+      gradient[index + 2] = 200
+    }
+  }
+  const cutoutSpec = spec({
+    designRationale: {
+      vertical: "roofing",
+      grid: { intentional_break: "integrated" },
+    } as CreativeSpec["designRationale"],
+  })
+  const kept = assetForLayout(
+    { ...generated("gradient"), src: `data:image/png;base64,${encodePng(width, height, gradient).toString("base64")}` },
+    cutoutSpec
+  )
+  const keptRaster = decodePng(Buffer.from(kept.src.split(",")[1] ?? "", "base64"))
+  assert.ok(keptRaster)
+  assert.equal(keptRaster.rgba[3], 0)
+  const subject = (14 * width + 20) * 4
+  assert.equal(keptRaster.rgba[subject], 12)
+  assert.equal(keptRaster.rgba[subject + 3], 255)
+  const scene = Buffer.alloc(width * height * 4, 255)
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const index = (y * width + x) * 4
+      scene[index] = (x * 17 + y * 9) % 255
+      scene[index + 1] = (x * 3 + 40) % 255
+      scene[index + 2] = (y * 11 + 20) % 255
+    }
+  }
+  assert.equal(knockOutRgba(scene, width, height), null)
+  const original = `data:image/png;base64,${encodePng(width, height, scene).toString("base64")}`
+  const replaced = assetForLayout({ ...generated("scene"), src: original }, cutoutSpec)
+  assert.equal(replaced.src, original)
+  assert.equal(replaced.photoFrame, "cover")
+})
 
 test("after() is given the photograph promise, not a callback that drops it", async () => {
   let seen: Promise<unknown> | undefined

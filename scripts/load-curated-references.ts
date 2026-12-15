@@ -14,6 +14,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 
 import { isForbiddenResearchPath } from "@/lib/design-intelligence/forbidden-path"
+import { c3poFrontTarget } from "@/lib/design-intelligence/grounding/c3po-path"
 import { isNeverUseId } from "@/lib/design-intelligence/grounding/guards"
 import { groundingCatalog } from "@/lib/design-intelligence/grounding/pool"
 import { downscaleReference } from "@/lib/design-intelligence/grounding/resize"
@@ -42,9 +43,8 @@ function c3poFront(id: string): Buffer | null {
     if (isForbiddenResearchPath(unknown)) return null
     target = execFileSync("git", ["-C", repo, "show", `origin/cursor/visual-reference-corpus-3752:${unknown}`], { encoding: "utf8" }).trim()
   }
-  if (target.includes("private/") || target.includes("_not_mailer") || target.includes("..")) return null
-  const blobPath = path.posix.normalize(path.posix.join(`assets/physical/${id}`, target))
-  if (isForbiddenResearchPath(blobPath)) return null
+  const blobPath = c3poFrontTarget(id, target)
+  if (!blobPath) return null
   return execFileSync("git", ["-C", repo, "cat-file", "blob", `origin/cursor/visual-reference-corpus-3752:${blobPath}`], { maxBuffer: 32 * 1024 * 1024 })
 }
 

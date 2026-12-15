@@ -26,7 +26,25 @@ export const GRID_NAMES = [
 export type GridName = (typeof GRID_NAMES)[number]
 
 export const EYE_PATHS = ["Z", "F", "diagonal", "stacked-bands"] as const
-export const TRIM_SIZES = ["5x8", "6x9"] as const
+export const HERO_SCALES = ["offer", "headline"] as const
+export const OFFER_KINDS = ["numeral_hero", "concrete_step_no_discount", "headline_is_the_offer"] as const
+export const PALETTE_EMOTIONS = ["trust", "urgency_real", "craft", "compliance_calm", "appetite"] as const
+export const BOXED_MODULES_MAX = 3
+export const STARBURSTS_MAX = 1
+export const PHOTO_MODES = ["documentary_job", "result", "advisor_portrait", "none"] as const
+export const PHOTO_PLACEMENTS = ["full_bleed", "panel_bleed_two_edges", "none"] as const
+export const SCRIPT_ROLES = ["none", "logo_only"] as const
+/** The breaks grid-composer can paint. Free-text descriptions are not a mode. */
+export const COMPOSITION_BREAKS = [
+  "integrated",
+  "full-bleed",
+  "panel",
+  "dark-offer-field",
+  "overlapping-card",
+  "type-led",
+  "calm-column",
+] as const
+export const TRIM_SIZES = ["5x8", "6x9", "6x11"] as const
 export type TrimSize = (typeof TRIM_SIZES)[number]
 
 export interface DesignRationale {
@@ -202,14 +220,14 @@ export function validateDesignRationale(
   const grid = record(raw.grid)
   if (!grid || !includes(GRID_NAMES, grid.name) || (grid.alignment !== "left" && grid.alignment !== "center")) {
     errors.push("grid name or alignment is invalid.")
-  } else if (typeof grid.intentional_break !== "string" || !grid.intentional_break.trim()) {
-    errors.push("grid.intentional_break is required.")
+  } else if (!includes(COMPOSITION_BREAKS, grid.intentional_break)) {
+    errors.push("grid.intentional_break must be a composition mode.")
   }
 
   const scale = record(raw.scale_ratios)
   if (!scale) errors.push("scale_ratios is required.")
   else {
-    if (scale.hero !== "offer" && scale.hero !== "headline") errors.push("scale_ratios.hero is invalid.")
+    if (!includes(HERO_SCALES, scale.hero)) errors.push("scale_ratios.hero is invalid.")
     if (typeof scale.offer_to_headline_cap !== "number" || scale.offer_to_headline_cap <= 0) {
       errors.push("offer_to_headline_cap must be a positive number.")
     } else if (scale.hero === "offer" && scale.offer_to_headline_cap < 1.6) {
@@ -241,7 +259,7 @@ export function validateDesignRationale(
     if (palette.second_accent_hex !== null && (typeof palette.second_accent_hex !== "string" || !HEX.test(palette.second_accent_hex))) {
       errors.push("second_accent_hex must be null or a hex color.")
     }
-    if (!includes(["trust", "urgency_real", "craft", "compliance_calm", "appetite"], palette.emotion)) {
+    if (!includes(PALETTE_EMOTIONS, palette.emotion)) {
       errors.push("palette.emotion is invalid.")
     }
     if (!Array.isArray(palette.banned)) errors.push("palette.banned must be a list.")
@@ -250,25 +268,25 @@ export function validateDesignRationale(
   const type = record(raw.type_pairing)
   if (!type || (type.family_count !== 1 && type.family_count !== 2)) {
     errors.push("type_pairing.family_count must be 1 or 2.")
-  } else if (typeof type.display !== "string" || typeof type.body !== "string" || (type.script_role !== "none" && type.script_role !== "logo_only")) {
+  } else if (typeof type.display !== "string" || typeof type.body !== "string" || !includes(SCRIPT_ROLES, type.script_role)) {
     errors.push("type_pairing is incomplete.")
   }
 
   const photo = record(raw.photo_brief)
-  if (!photo || !includes(["documentary_job", "result", "advisor_portrait", "none"], photo.mode)) {
+  if (!photo || !includes(PHOTO_MODES, photo.mode)) {
     errors.push("photo_brief.mode is invalid.")
   } else if (
     typeof photo.subject !== "string" ||
     typeof photo.crop !== "string" ||
     typeof photo.gaze !== "string" ||
     typeof photo.lighting !== "string" ||
-    !includes(["full_bleed", "panel_bleed_two_edges", "none"], photo.placement)
+    !includes(PHOTO_PLACEMENTS, photo.placement)
   ) {
     errors.push("photo_brief is incomplete.")
   }
 
   const offer = record(raw.offer_treatment)
-  if (!offer || !includes(["numeral_hero", "concrete_step_no_discount", "headline_is_the_offer"], offer.kind)) {
+  if (!offer || !includes(OFFER_KINDS, offer.kind)) {
     errors.push("offer_treatment.kind is invalid.")
   } else if (typeof offer.placement !== "string" || typeof offer.qualifier !== "string" || typeof offer.expiry !== "string") {
     errors.push("offer_treatment is incomplete.")
@@ -282,8 +300,8 @@ export function validateDesignRationale(
     if (facts.length < 3 || facts.length > 5 || facts.some((fact) => typeof fact !== "string")) {
       errors.push("front_fact_budget needs three to five facts.")
     }
-    if (density.boxed_modules_max !== 3) errors.push("boxed_modules_max is 3.")
-    if (density.starbursts_max !== 1) errors.push("starbursts_max is 1.")
+    if (density.boxed_modules_max !== BOXED_MODULES_MAX) errors.push("boxed_modules_max is 3.")
+    if (density.starbursts_max !== STARBURSTS_MAX) errors.push("starbursts_max is 1.")
   }
 
   const response = record(raw.response)
@@ -371,6 +389,10 @@ function record(value: unknown): Record<string, unknown> | null {
 
 function includes<T extends string>(list: readonly T[], value: unknown): value is T {
   return typeof value === "string" && (list as readonly string[]).includes(value)
+}
+
+export function supportsCompositionBreak(mode: string): mode is (typeof COMPOSITION_BREAKS)[number] {
+  return includes(COMPOSITION_BREAKS, mode)
 }
 
 function inRange(value: unknown, min: number, max: number): boolean {

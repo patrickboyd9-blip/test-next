@@ -518,10 +518,12 @@ export function buildPhotographyArtDirection(input: {
   const genericJob = /finished result of the job|the problem itself|from this business|one local person/i.test(conceived)
   const portrait = trade.startsWith("medicare") ? uploadedAgentPortrait(input.campaign) : undefined
   const acUnit = trade === "hvac" && acUnitOffer(input.campaign)
+  const scenic = /\b(hike|hiking|trail|coastal trail)\b/i.test(conceived)
   const replace =
     weak ||
     badSubject(conceived, trade) ||
     offIndustry(conceived, trade) ||
+    (scenic && trade !== "local-service") ||
     genericJob ||
     (trade === "hvac" && !hvacDepiction(conceived, acUnit)) ||
     (acUnit && /\b(vents?|ducts?|grilles?|duct cleaning)\b/i.test(conceived))

@@ -1,7 +1,7 @@
 import type { Campaign } from "@/lib/campaign-creator/types"
 import { fingerprintForSpec, imageBriefContextFor } from "@/lib/campaign-creator/studio-image-fingerprint"
 import { studioImageFileBase } from "@/lib/campaign-creator/studio-image-jobs"
-import { openStudioImage } from "@/lib/campaign-creator/studio-image-store"
+import { openStudioImage, resolveStudioImageStore } from "@/lib/campaign-creator/studio-image-store"
 import { buildPostcard5x8PrintSpec } from "@/lib/print-spec/postcard-5x8-print-spec"
 import { readRasterSize } from "@/lib/print-spec/raster"
 import { MIN_EFFECTIVE_DPI, type PostcardPrintImage } from "@/lib/print-spec/render-campaign-postcard-pdf"
@@ -36,4 +36,21 @@ export async function loadFinalPostcardPhoto(
     buildPostcard5x8PrintSpec().artworkCanvasInches,
     MIN_EFFECTIVE_DPI
   )
+}
+
+/** The saved photograph kept its backdrop. Print should show it as a cover, not a cutout hole. */
+export async function loadPrintPhotoFrame(campaign: Campaign): Promise<"cover" | undefined> {
+  const mailPiece = campaign.mailPiece
+  if (!mailPiece) return undefined
+  const fingerprint = fingerprintForSpec(
+    mailPiece.spec,
+    imageBriefContextFor(mailPiece.directionId, campaign.brief)
+  )
+  if (!fingerprint) return undefined
+  const { store } = resolveStudioImageStore({})
+  const finalBase = studioImageFileBase(mailPiece.directionId, fingerprint, "final")
+  const previewBase = studioImageFileBase(mailPiece.directionId, fingerprint, "preview")
+  const final = await store.readSidecar(campaign.id, finalBase)
+  const sidecar = final?.asset ? final : await store.readSidecar(campaign.id, previewBase)
+  return sidecar?.asset?.photoFrame === "cover" ? "cover" : undefined
 }

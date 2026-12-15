@@ -78,12 +78,22 @@ export function resolveAddressSideSections(edit: AddressSideEdit | undefined): A
   return { ...DEFAULT_ADDRESS_SIDE_SECTIONS, ...edit?.sections }
 }
 
+/**
+ * A rationale slot is a note to the designer ("one proof photo", "required disclaimer").
+ * Those notes are not sentences a customer should read.
+ */
+export function isSlotInstruction(value: string | undefined): boolean {
+  const line = (value ?? "").replace(/\s+/g, " ").trim()
+  if (!line) return true
+  if (/^(?:one proof line|proof stays on this side|the same phone|hours|review count)$/i.test(line)) return true
+  if (/^(?:one |a short |short list|required |what the |list of )/i.test(line)) return true
+  return /\b(proof line|proof photo|talking points?|disclaimer|licensing|no invented|do not invent|invented count|job photo|photo sequence|manufacturer marks|placeholder)\b/i.test(line)
+}
+
 /** Proof line the generated back already prints when the customer has not typed one. */
 export function fallbackBackProof(trustLine: string | undefined, offer: string): string {
   const text = (trustLine ?? "").replace(/\s+/g, " ").trim()
-  if (!text || /^one proof line$/i.test(text) || /^proof stays on this side$/i.test(text)) {
-    return offer || "The offer is on the front."
-  }
+  if (isSlotInstruction(text)) return offer || "The offer is on the front."
   return text
 }
 
