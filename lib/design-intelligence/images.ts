@@ -3,18 +3,16 @@ import path from "node:path"
 
 import { createVercelBlobObjectStore } from "@/lib/storage/blob-store"
 
+import { isForbiddenResearchPath } from "./forbidden-path"
 import { loadLibrary, localReferenceRoot, type LibraryImage, type LibraryRecord } from "./library"
+
+export { isForbiddenResearchPath } from "./forbidden-path"
 
 const LOCAL_ROOT = path.join(/*turbopackIgnore: true*/ process.cwd(), ".data", "design-library")
 
 export interface LoadedImage {
   bytes: Buffer
   mediaType: "image/jpeg" | "image/png" | "image/webp"
-}
-
-export function isForbiddenResearchPath(filePath: string): boolean {
-  const parts = filePath.replace(/\\/g, "/").split("/")
-  return parts.some((part) => part.toLowerCase() === "private" || part.startsWith(".."))
 }
 
 export async function saveLibraryImage(input: {

@@ -7,6 +7,8 @@ import {
   type DocumentStore,
 } from "@/lib/storage/document-store"
 
+import { isForbiddenResearchPath } from "./forbidden-path"
+
 /**
  * Mailer analyses from the design-knowledge seed, plus anything the private
  * research sync has stored. Images are optional. The seed has no scans.
@@ -111,11 +113,12 @@ export function discoverLocalImages(root = localReferenceRoot()): Map<string, Li
     for (const row of rows) {
       if (!row || typeof row !== "object") continue
       const record = row as { mmr_id?: unknown; path?: unknown; side?: unknown }
-      if (typeof record.mmr_id !== "string" || typeof record.path !== "string") continue
-      if (isPrivatePath(record.path)) continue
+      const id = typeof record.mmr_id === "string" ? record.mmr_id : typeof (record as { gold_id?: unknown }).gold_id === "string" ? (record as { gold_id: string }).gold_id : ""
+      if (!id || typeof record.path !== "string") continue
+      if (isForbiddenResearchPath(record.path) || isForbiddenResearchPath(id)) continue
       const absolute = path.resolve(/*turbopackIgnore: true*/ root, "mando", record.path)
       if (!absolute.startsWith(path.resolve(/*turbopackIgnore: true*/ root) + path.sep) || !existsSync(/*turbopackIgnore: true*/ absolute)) continue
-      pushImage(found, record.mmr_id, {
+      pushImage(found, id, {
         role: imageRole(typeof record.side === "string" ? record.side : record.path),
         path: path.posix.join("mando", record.path.split(path.sep).join("/")),
         contentType: contentTypeFor(record.path),
@@ -126,10 +129,11 @@ export function discoverLocalImages(root = localReferenceRoot()): Map<string, Li
   if (existsSync(/*turbopackIgnore: true*/ physical)) {
     for (const dir of readdirSync(/*turbopackIgnore: true*/ physical)) {
       if (!/^PM-\d+$/.test(dir)) continue
+      if (isForbiddenResearchPath(dir)) continue
       const folder = path.join(/*turbopackIgnore: true*/ physical, dir)
       for (const file of readdirSync(/*turbopackIgnore: true*/ folder)) {
         if (!/\.(jpe?g|png|webp)$/i.test(file)) continue
-        if (isPrivatePath(file)) continue
+        if (isForbiddenResearchPath(file) || isForbiddenResearchPath(`${dir}/${file}`)) continue
         pushImage(found, dir, {
           role: imageRole(file),
           path: path.posix.join("c3po", "assets", "physical", dir, file),
@@ -166,10 +170,6 @@ function contentTypeFor(filePath: string): string {
   if (filePath.endsWith(".png")) return "image/png"
   if (filePath.endsWith(".webp")) return "image/webp"
   return "image/jpeg"
-}
-
-function isPrivatePath(filePath: string): boolean {
-  return filePath.replace(/\\/g, "/").split("/").some((part) => part.toLowerCase() === "private" || part.startsWith(".."))
 }
 
 export function seedRecords(): LibraryRecord[] {
@@ -279,7 +279,7 @@ function isImage(value: unknown): value is LibraryImage {
     (image.role === "front" || image.role === "back" || image.role === "detail") &&
     typeof image.path === "string" &&
     image.path.length > 0 &&
-    !image.path.split("/").includes("private")
+    !isForbiddenResearchPath(image.path)
   )
 }
 
