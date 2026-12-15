@@ -10,6 +10,7 @@ import { createFileDocumentStore } from "@/lib/storage/document-store"
 
 import { directDesign, directionRecipe, sameComposition, usesSeparatedPanel } from "./art-director"
 import { decodePng, knockOutPlainBackground, knockOutRgba, plainBackdropJpeg } from "./cutout"
+import { directorUser, schemaExample } from "./model"
 import { critiqueCard } from "./critic"
 import { BENCHMARK_BRIEFS } from "./benchmark"
 import { composeGridCard, paintedTextRects, rectsIntersect, textInsideSafe, URL_MIN_PT } from "./grid-composer"
@@ -19,7 +20,7 @@ import {
   localReferenceRoot,
 } from "./library"
 import { criticUsesVision, directOneCard, directorMode } from "./pipeline"
-import { validateDesignRationale } from "./rationale"
+import { HERO_SCALES, OFFER_KINDS, PALETTE_EMOTIONS, validateDesignRationale, type DesignRationale } from "./rationale"
 import { citationsForDirection, selectReferences } from "./select"
 import { checkSimilarity } from "./similarity"
 import {
@@ -237,6 +238,163 @@ test("three directions do not share a grid and proportions", () => {
   }
 })
 
+test("a model plan changes the finished card only when grounding is on", () => {
+  const brief: CampaignBrief = {
+    goal: "Book roof inspections",
+    offer: "Free inspection",
+    phone: "(619) 555-0148",
+    website: "northline.example/book",
+    businessInfo: { name: "Northline Roofing" },
+    audience: { description: "Homeowners who have not had anyone on the roof" },
+  }
+  const selection = selectReferences([], brief)
+  const spec: CreativeSpec = {
+    headline: "Wind damage? Free roof check.",
+    offer: "Free inspection",
+    phone: brief.phone,
+    website: brief.website,
+    callToAction: "Call or scan to book",
+  }
+  const base = directDesign({ brief, selection, trim: "5x8", slot: 0, env: {} as NodeJS.ProcessEnv }).rationale
+  const model = structuredClone(base) as DesignRationale
+  model.focal_element = {
+    kind: "headline",
+    description: "The headline is the only type event, set in one color on open paper.",
+    visual_weight_pct: 40,
+    lead_modality: "type",
+    lead_modality_area_pct: 68,
+  }
+  model.grid = { name: "bands", alignment: "center", intentional_break: "type-led" }
+  model.scale_ratios = {
+    hero: "headline",
+    offer_to_headline_cap: 0.42,
+    headline_to_body_cap: 3.4,
+    offer_to_body: 1.6,
+    front_type_size_count: 3,
+  }
+  model.offer_treatment = {
+    ...model.offer_treatment,
+    kind: "headline_is_the_offer",
+    placement: "Under the headline, in the second color, with no tile behind it",
+  }
+  model.eye_path = { pattern: "F", stops: ["the headline", "the work on the roof", "the phone and the code"] }
+  const proposed = validateDesignRationale(model)
+  assert.equal(proposed.ok, true, proposed.ok ? "" : proposed.errors.join(" "))
+  const onEnv = { REFERENCE_IMAGE_GROUNDING: "on" } as unknown as NodeJS.ProcessEnv
+  const offEnv = {} as NodeJS.ProcessEnv
+  const savedGrounding = process.env.REFERENCE_IMAGE_GROUNDING
+  const savedPhoto = process.env.REFERENCE_PHOTO_REFERENCES
+  delete process.env.REFERENCE_IMAGE_GROUNDING
+  delete process.env.REFERENCE_PHOTO_REFERENCES
+  let implicit: ReturnType<typeof directDesign>
+  try {
+    implicit = directDesign({ brief, selection, trim: "5x8", slot: 0, proposed: model })
+  } finally {
+    if (savedGrounding === undefined) delete process.env.REFERENCE_IMAGE_GROUNDING
+    else process.env.REFERENCE_IMAGE_GROUNDING = savedGrounding
+    if (savedPhoto === undefined) delete process.env.REFERENCE_PHOTO_REFERENCES
+    else process.env.REFERENCE_PHOTO_REFERENCES = savedPhoto
+  }
+  const off = directDesign({ brief, selection, trim: "5x8", slot: 0, proposed: model, env: offEnv })
+  assert.equal(JSON.stringify(implicit.rationale), JSON.stringify(off.rationale))
+  assert.equal(implicit.source, off.source)
+  const recipe = directionRecipe({ brief, selection, trim: "5x8" }, 0)
+  assert.equal(off.source, "model")
+  assert.equal(off.rationale.grid.name, recipe.grid)
+  assert.equal(off.rationale.grid.intentional_break, recipe.mode)
+  assert.equal(off.rationale.grid.alignment, recipe.alignment)
+  assert.equal(off.rationale.scale_ratios.hero, recipe.hero)
+  assert.equal(off.rationale.focal_element.kind, recipe.hero === "offer" ? "offer_numeral" : "headline")
+  assert.equal(off.rationale.offer_treatment.kind, recipe.hero === "offer" ? "numeral_hero" : "headline_is_the_offer")
+  const on = directDesign({ brief, selection, trim: "5x8", slot: 0, proposed: model, env: onEnv })
+  assert.equal(on.source, "model")
+  assert.equal(on.rationale.grid.name, "bands")
+  assert.equal(on.rationale.grid.alignment, "center")
+  assert.equal(on.rationale.grid.intentional_break, "type-led")
+  assert.equal(on.rationale.scale_ratios.hero, "headline")
+  assert.equal(on.rationale.scale_ratios.offer_to_headline_cap, 0.42)
+  assert.equal(on.rationale.focal_element.kind, "headline")
+  assert.equal(on.rationale.focal_element.lead_modality, "type")
+  assert.equal(on.rationale.offer_treatment.kind, "headline_is_the_offer")
+  assert.equal(on.rationale.offer_treatment.placement, model.offer_treatment.placement)
+  assert.equal(on.rationale.eye_path.pattern, "F")
+  assert.notEqual(JSON.stringify(on.rationale), JSON.stringify(off.rationale))
+  const cardOn = composeGridCard({ rationale: on.rationale, spec, businessName: "Northline Roofing" })
+  const cardOff = composeGridCard({ rationale: off.rationale, spec, businessName: "Northline Roofing" })
+  assert.equal(cardOff.front.photos[0]?.treatment, "cutout")
+  assert.equal(cardOn.front.photos[0]?.treatment, "cover")
+  assert.equal(cardOn.front.shapes.some((shape) => shape.role === "band"), true)
+  assert.equal(cardOff.front.shapes.some((shape) => shape.role === "band"), false)
+  for (const slot of [1, 2]) {
+    const kept = directDesign({ brief, selection, trim: "5x8", slot, proposed: model, env: onEnv })
+    const rules = directDesign({ brief, selection, trim: "5x8", slot, env: onEnv })
+    assert.equal(kept.source, "rules")
+    assert.equal(kept.rationale.grid.name, rules.rationale.grid.name)
+    assert.equal(kept.rationale.grid.intentional_break, rules.rationale.grid.intentional_break)
+    assert.equal(kept.rationale.scale_ratios.hero, rules.rationale.scale_ratios.hero)
+    assert.equal(kept.rationale.offer_treatment.kind, rules.rationale.offer_treatment.kind)
+  }
+  const unsupported = structuredClone(model) as DesignRationale
+  unsupported.grid = { ...unsupported.grid, intentional_break: "none" }
+  const fallen = directDesign({ brief, selection, trim: "5x8", slot: 0, proposed: unsupported, env: onEnv })
+  assert.equal(fallen.rationale.grid.name, recipe.grid)
+  assert.equal(fallen.rationale.grid.intentional_break, recipe.mode)
+  assert.equal(fallen.rationale.scale_ratios.hero, recipe.hero)
+})
+
+test("a medicare model plan still leaves the card calm and readable", () => {
+  const brief: CampaignBrief = {
+    goal: "Book a Medicare plan review",
+    offer: "Free plan review",
+    audience: { description: "People who want a local explanation of their choices" },
+  }
+  const selection = selectReferences([], brief)
+  const base = directDesign({ brief, selection, trim: "5x8", env: {} as NodeJS.ProcessEnv }).rationale
+  const model = structuredClone(base) as DesignRationale
+  model.palette = { ...model.palette, emotion: "urgency_real", accent_hex: "#F3F0E8" }
+  model.offer_treatment = { ...model.offer_treatment, expiry: "Act now", kind: "numeral_hero" }
+  model.scale_ratios = { ...model.scale_ratios, hero: "offer", offer_to_headline_cap: 1.8 }
+  model.grid = { name: "thirds", alignment: "left", intentional_break: "type-led" }
+  model.focal_element = { ...model.focal_element, kind: "offer_numeral", lead_modality: "offer_field" }
+  const proposed = validateDesignRationale(model)
+  assert.equal(proposed.ok, true, proposed.ok ? "" : proposed.errors.join(" "))
+  const directed = directDesign({
+    brief,
+    selection,
+    trim: "5x8",
+    proposed: model,
+    env: { REFERENCE_IMAGE_GROUNDING: "on" } as unknown as NodeJS.ProcessEnv,
+  })
+  assert.equal(directed.source, "model")
+  assert.equal(directed.rationale.palette.emotion, "compliance_calm")
+  assert.equal(directed.rationale.offer_treatment.expiry, "none")
+  assert.equal(directed.rationale.offer_treatment.kind, "concrete_step_no_discount")
+  assert.equal(directed.rationale.scale_ratios.hero, "headline")
+  assert.ok(directed.rationale.scale_ratios.offer_to_headline_cap < 1)
+  assert.ok(directed.rationale.palette.banned.some((item) => /eagle|notice/i.test(item)))
+  assert.notEqual(directed.rationale.palette.accent_hex.toLowerCase(), "#f3f0e8")
+  assert.equal(directed.rationale.grid.intentional_break, "type-led")
+  assert.equal(directed.rationale.grid.name, "thirds")
+})
+
+test("the director prompt shows a format example and the validator's allowed values", () => {
+  const brief: CampaignBrief = { goal: "Book roof inspections", offer: "Free inspection" }
+  const selection = selectReferences([], brief)
+  const example = schemaExample({ brief, selection, trim: "5x8" })
+  const prompt = directorUser(brief, selection, "5x8")
+  assert.ok(prompt.includes(example))
+  assert.match(example, /FORMAT EXAMPLE ONLY \(do not copy its layout choices\)/)
+  assert.match(example, new RegExp(`palette\\.emotion must be one of ${PALETTE_EMOTIONS.join(", ")}`))
+  assert.match(example, /boxed_modules_max must be 3 and starbursts_max must be 1/)
+  assert.match(example, /When the headline is the hero the offer stays smaller than the headline/)
+  assert.match(example, /eye_path needs a pattern and exactly three stops/)
+  assert.match(example, new RegExp(`scale_ratios\\.hero must be one of ${HERO_SCALES.join(", ")}`))
+  assert.match(example, new RegExp(`offer_treatment\\.kind must be one of ${OFFER_KINDS.join(", ")}`))
+  const parsed = JSON.parse(example.slice(example.indexOf("{")))
+  const validated = validateDesignRationale(parsed)
+  assert.equal(validated.ok, true, validated.ok ? "" : validated.errors.join(" "))
+})
+
 test("a flat backdrop knocks out and a real scene stays", () => {
   const jpeg = plainBackdropJpeg(48, 32, { x: 16, y: 8, w: 16, h: 14 })
   const knocked = knockOutPlainBackground(jpeg)
@@ -252,7 +410,50 @@ test("a flat backdrop knocks out and a real scene stays", () => {
   scene[corner + 1] = 20
   scene[corner + 2] = 30
   assert.equal(knockOutRgba(scene, 16, 16), null)
+  const gradient = gentleGrayGradient(40, 28)
+  const knockedGradient = knockOutRgba(gradient, 40, 28)
+  assert.ok(knockedGradient)
+  assert.equal(knockedGradient[3], 0)
+  const figure = (14 * 40 + 20) * 4
+  assert.equal(knockedGradient[figure], 12)
+  assert.equal(knockedGradient[figure + 1], 90)
+  assert.equal(knockedGradient[figure + 2], 200)
+  assert.equal(knockedGradient[figure + 3], 255)
+  const horizon = Buffer.alloc(24 * 16 * 4, 255)
+  for (let y = 0; y < 16; y += 1) {
+    for (let x = 0; x < 24; x += 1) {
+      const index = (y * 24 + x) * 4
+      const sky = y < 8
+      horizon[index] = sky ? 90 : 40
+      horizon[index + 1] = sky ? 150 : 110
+      horizon[index + 2] = sky ? 210 : 35
+    }
+  }
+  assert.equal(knockOutRgba(horizon, 24, 16), null)
 })
+
+function gentleGrayGradient(width: number, height: number): Buffer {
+  const rgba = Buffer.alloc(width * height * 4, 255)
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const tx = x / (width - 1)
+      const ty = y / (height - 1)
+      const index = (y * width + x) * 4
+      rgba[index] = Math.round(204 + (245 - 204) * tx * ty)
+      rgba[index + 1] = Math.round(202 + (241 - 202) * tx * ty)
+      rgba[index + 2] = Math.round(201 + (238 - 201) * tx * ty)
+    }
+  }
+  for (let y = 10; y < 20; y += 1) {
+    for (let x = 12; x < 28; x += 1) {
+      const index = (y * width + x) * 4
+      rgba[index] = 12
+      rgba[index + 1] = 90
+      rgba[index + 2] = 200
+    }
+  }
+  return rgba
+}
 
 test("each direction cites different mailers from the library", () => {
   const records = loadSeedAnalyses().map((analysis) => ({

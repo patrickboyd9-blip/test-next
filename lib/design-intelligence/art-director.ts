@@ -13,6 +13,8 @@ import type { ReferenceSelection } from "./select"
 import { isAttorneyMatter } from "./attorney-compliance"
 import { clientFactText, isNonMedicareInsurance, selectPersuasion } from "./persuasion"
 import { briefHasNumeralOffer, verticalForBrief } from "./vertical"
+import { referenceGroundingEnabled } from "./grounding/flag"
+import { supportsCompositionMode } from "./grid-composer"
 
 /**
  * Art director. The rules path is the default and the fallback: it writes a
@@ -31,6 +33,8 @@ export interface ArtDirectorInput {
   slot?: number
   /** Photo share and offer prominence from a retrieved mailer. */
   layoutTune?: { photoShare?: number; offerProminent?: boolean; insuranceQuote?: boolean }
+  /** Defaults to process.env. Grounding stays off unless REFERENCE_IMAGE_GROUNDING=on. */
+  env?: NodeJS.ProcessEnv
 }
 
 export type CompositionMode =
@@ -74,7 +78,13 @@ export function directDesign(input: ArtDirectorInput): ArtDirectorResult {
       source = "model"
     }
   }
-  const rationale = enforceHouseRules(applyRecipe(drafted, directionRecipe(input, slot)), input)
+  const recipe = directionRecipe(input, slot)
+  const keepModelLayout =
+    source === "model" &&
+    slot === 0 &&
+    referenceGroundingEnabled(input.env) &&
+    supportsCompositionMode(drafted.grid.intentional_break)
+  const rationale = enforceHouseRules(keepModelLayout ? drafted : applyRecipe(drafted, recipe), input)
   const checked = validateDesignRationale(rationale)
   if (!checked.ok) {
     throw new Error(`Rules rationale failed validation: ${checked.errors.join(" ")}`)

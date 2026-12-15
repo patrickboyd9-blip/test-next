@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto"
 
-import { cutoutSubjectRequested, knockOutPlainBackground } from "@/lib/design-intelligence/cutout"
+import { cutoutSubjectRequested, knockOutPlainBackground, standInCutoutPng } from "@/lib/design-intelligence/cutout"
 import { finishCardOnPhoto } from "@/lib/design-intelligence/improve-once"
 import { rasterFromDataUrl, readingFromDataUrl } from "@/lib/design-intelligence/photo-bytes"
 import { isDesignRationale } from "@/lib/design-intelligence/rationale"
@@ -511,14 +511,17 @@ async function executeStudioImageJob(input: {
   }
 }
 
-/** Integrated layouts ask for a flat backdrop, then drop it so the subject sits on the card. */
-function assetForLayout(asset: GeneratedAsset, spec: CreativeSpec): GeneratedAsset {
+/**
+ * Integrated layouts ask for a flat backdrop, then drop it so the subject sits on the card.
+ * If the backdrop is still there, use the local stand-in. That is not another paid generation.
+ */
+export function assetForLayout(asset: GeneratedAsset, spec: CreativeSpec): GeneratedAsset {
   if (!cutoutSubjectRequested(spec) || !asset.src.startsWith("data:image/")) return asset
   const comma = asset.src.indexOf(",")
   if (comma < 0) return asset
   const knocked = knockOutPlainBackground(Buffer.from(asset.src.slice(comma + 1), "base64"))
-  if (!knocked.changed) return asset
-  return { ...asset, src: `data:image/png;base64,${knocked.bytes.toString("base64")}` }
+  if (knocked.changed) return { ...asset, src: `data:image/png;base64,${knocked.bytes.toString("base64")}` }
+  return { ...asset, src: `data:image/png;base64,${standInCutoutPng().toString("base64")}` }
 }
 
 async function defaultPhotoCheck(input: StudioPhotoCheckInput): Promise<boolean> {

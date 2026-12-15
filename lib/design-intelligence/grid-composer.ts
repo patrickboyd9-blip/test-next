@@ -989,23 +989,28 @@ export function textInsideSafe(rect: InchRect, size: TrimSize): boolean {
   )
 }
 
+const COMPOSITION_MODES = [
+  "integrated",
+  "full-bleed",
+  "panel",
+  "dark-offer-field",
+  "overlapping-card",
+  "type-led",
+  "calm-column",
+] as const satisfies readonly CompositionMode[]
+
+/** True when compositionMode will paint this break instead of the overlapping-card fallback. */
+export function supportsCompositionMode(mode: string): mode is CompositionMode {
+  return (COMPOSITION_MODES as readonly string[]).includes(mode)
+}
+
 export function compositionMode(rationale: DesignRationale): CompositionMode {
   const mode = rationale.grid.intentional_break
-  if (
-    mode === "integrated" ||
-    mode === "full-bleed" ||
-    mode === "panel" ||
-    mode === "dark-offer-field" ||
-    mode === "overlapping-card" ||
-    mode === "type-led" ||
-    mode === "calm-column"
-  ) {
-    // Owner votes: split cream-panel fronts lose to full-bleed outcome photos.
-    // Only regulated pieces (Medicare) keep the calm paper column.
-    if ((mode === "panel" || mode === "calm-column") && rationale.vertical !== "medicare_insurance") return "full-bleed"
-    return mode
-  }
-  return "overlapping-card"
+  if (!supportsCompositionMode(mode)) return "overlapping-card"
+  // Owner votes: split cream-panel fronts lose to full-bleed outcome photos.
+  // Only regulated pieces (Medicare) keep the calm paper column.
+  if ((mode === "panel" || mode === "calm-column") && rationale.vertical !== "medicare_insurance") return "full-bleed"
+  return mode
 }
 
 /** A dark bar inside the photograph, tall enough for the phone, the code, and one URL line. */
