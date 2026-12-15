@@ -12,12 +12,11 @@ import type { CampaignBrief } from "@/lib/campaign-creator/types"
 
 /**
  * Committed, downsized fronts. Used when REFERENCE_GROUNDING_DIR is unset.
- * The path is a static join, same as the seed library, so the production
- * file trace follows it into the serverless function. Do not mark it
- * turbopackIgnore: that drops the JPEGs from the campaign page.
+ * turbopackIgnore keeps this directory out of every function that imports
+ * the loader. The studio route opts in through outputFileTracingIncludes.
  */
 export function bundledGroundingDirectory(): string {
-  return path.join(process.cwd(), "lib", "design-intelligence", "grounding", "bundled")
+  return path.join(/*turbopackIgnore: true*/ process.cwd(), "lib", "design-intelligence", "grounding", "bundled")
 }
 
 export function groundingImageDirectory(env: NodeJS.ProcessEnv = process.env): string {
@@ -32,10 +31,10 @@ function jpegNamesIn(directory: string): string[] {
   return readdirSync(directory).filter((name) => IMAGE_FILE.test(name))
 }
 
-/** Names in the committed folder. Traced on its own so a directory override cannot hide it. */
+/** Names in the committed folder. The read is ignored by the file tracer. */
 export function bundledGroundingImageNames(): string[] {
   try {
-    return jpegNamesIn(bundledGroundingDirectory())
+    return jpegNamesIn(/*turbopackIgnore: true*/ bundledGroundingDirectory())
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return []
     throw error
@@ -106,13 +105,11 @@ export async function directorReferenceBlocks(
 export async function readGroundedImage(id: string, env: NodeJS.ProcessEnv = process.env): Promise<LoadedImage | null> {
   if (!/^[A-Za-z0-9_-]{1,80}$/.test(id) || isNeverUseId(id) || isForbiddenResearchPath(id)) return null
   const configured = env.REFERENCE_GROUNDING_DIR?.trim()
-  const root = configured
-    ? path.resolve(/*turbopackIgnore: true*/ configured)
-    : path.resolve(bundledGroundingDirectory())
-  const full = path.join(root, `${id}.jpg`)
+  const root = path.resolve(/*turbopackIgnore: true*/ configured || bundledGroundingDirectory())
+  const full = path.join(/*turbopackIgnore: true*/ root, `${id}.jpg`)
   if (!full.startsWith(root + path.sep)) return null
   try {
-    const bytes = configured ? await readFile(/*turbopackIgnore: true*/ full) : await readFile(full)
+    const bytes = await readFile(/*turbopackIgnore: true*/ full)
     return { bytes, mediaType: "image/jpeg" }
   } catch (error) {
     const missing = (error as NodeJS.ErrnoException).code === "ENOENT"
