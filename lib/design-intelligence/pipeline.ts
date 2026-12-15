@@ -494,10 +494,13 @@ function shownSelection(
 async function criticReferences(brief: CampaignBrief, env: NodeJS.ProcessEnv) {
   if (!referenceGroundingEnabled(env)) return []
   const notes = groundedSelectionNotes(brief) ?? []
-  const references = []
+  const references: { id: string; caption: string; bytes?: Buffer; mediaType?: "image/jpeg" | "image/png" | "image/webp" }[] = []
   for (const note of notes) {
     const image = await readGroundedImage(note.id, env)
-    if (!image) continue
+    if (!image) {
+      references.push({ id: note.id, caption: note.caption })
+      continue
+    }
     references.push({ id: note.id, bytes: image.bytes, mediaType: image.mediaType, caption: note.caption })
   }
   return references
@@ -534,7 +537,8 @@ async function applyVisionRound(
     return directed
   }
   const references = await criticReferences(brief, env)
-  const copied = references.length > 0 ? await copiesAnyReference(png, references.map((item) => item.bytes)) : { tooClose: false, nearest: 1 }
+  const pictured = references.flatMap((item) => (item.bytes ? [item.bytes] : []))
+  const copied = pictured.length > 0 ? await copiesAnyReference(png, pictured) : { tooClose: false, nearest: 1 }
   if (copied.tooClose) {
     console.info(`[reference-grounding] ${JSON.stringify({ event: "copy-hit", nearest: Number(copied.nearest.toFixed(3)) })}`)
     return {

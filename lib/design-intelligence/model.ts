@@ -102,7 +102,7 @@ export async function requestVisionCritique(input: {
   png: Buffer
   env: NodeJS.ProcessEnv
   vertical: string
-  references?: { id: string; bytes: Buffer; mediaType: "image/jpeg" | "image/png" | "image/webp"; caption: string }[]
+  references?: { id: string; bytes?: Buffer; mediaType?: "image/jpeg" | "image/png" | "image/webp"; caption: string }[]
 }): Promise<{ score: number; edit: string; usage: ModelUsage } | null> {
   const apiKey = input.env.ANTHROPIC_API_KEY?.trim()
   if (!apiKey || input.env.DESIGN_CRITIC === "machine") return null
@@ -123,10 +123,14 @@ export async function requestVisionCritique(input: {
               source: { type: "base64", media_type: "image/png", data: input.png.toString("base64") },
             },
             ...(input.references ?? []).flatMap((reference) => [
-              {
-                type: "image" as const,
-                source: { type: "base64" as const, media_type: reference.mediaType, data: reference.bytes.toString("base64") },
-              },
+              ...(reference.bytes && reference.mediaType
+                ? [
+                    {
+                      type: "image" as const,
+                      source: { type: "base64" as const, media_type: reference.mediaType, data: reference.bytes.toString("base64") },
+                    },
+                  ]
+                : []),
               { type: "text" as const, text: `Reference ${reference.id}. ${reference.caption}` },
             ]),
             {
@@ -241,20 +245,12 @@ async function imageBlocks(selection: ReferenceSelection, env: NodeJS.ProcessEnv
   if (env.DESIGN_DIRECTOR_IMAGES === "off") return blocks
   const { loadLibraryImage } = await import("./images")
   const { referenceGroundingEnabled } = await import("./grounding/flag")
-  const { readGroundedImage } = await import("./grounding/images")
+  const { directorReferenceBlocks, readGroundedImage } = await import("./grounding/images")
   const notes = new Map((selection.imageNotes ?? []).map((note) => [note.id, note.caption]))
   const grounded = referenceGroundingEnabled(env)
-  for (const id of selection.imageIds.slice(0, 4)) {
-    const image = grounded ? (await readGroundedImage(id, env)) ?? (await loadLibraryImage(id, env)) : await loadLibraryImage(id, env)
-    if (!image) continue
-    const caption = notes.get(id)
-    if (caption) blocks.push({ type: "text", text: caption })
-    blocks.push({
-      type: "image",
-      source: { type: "base64", media_type: image.mediaType, data: image.bytes.toString("base64") },
-    })
-  }
-  return blocks
+  return directorReferenceBlocks(selection.imageIds.slice(0, 4), notes, grounded, async (id) =>
+    grounded ? ((await readGroundedImage(id, env)) ?? (await loadLibraryImage(id, env))) : await loadLibraryImage(id, env)
+  )
 }
 
 export async function analyzeNewMailer(input: {

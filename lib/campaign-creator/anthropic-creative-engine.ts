@@ -384,6 +384,13 @@ export class AnthropicCreativeEngine implements CreativeEngine {
     brief?: GenerateDirectionsInput["brief"]
   }): Promise<CreativeDirection[]> {
     const images = input.images ?? []
+    const grounded = Boolean(input.brief && referenceGroundingEnabled())
+    const preface = grounded
+      ? groundingPreface(images, input.brief!)
+      : images.length > 0
+        ? referenceImagePreface(images)
+        : ""
+    const userText = preface ? `${preface}\n\n${input.user}` : input.user
     const response = await this.client.messages.create({
       model: MODEL,
       max_tokens: GENERATE_MAX_TOKENS,
@@ -404,10 +411,10 @@ export class AnthropicCreativeEngine implements CreativeEngine {
                   })),
                   {
                     type: "text" as const,
-                    text: `${input.brief && referenceGroundingEnabled() ? groundingPreface(images, input.brief) : referenceImagePreface(images)}\n\n${input.user}`,
+                    text: userText,
                   },
                 ]
-              : input.user,
+              : userText,
         },
       ],
       tools: [generateDirectionsTool],

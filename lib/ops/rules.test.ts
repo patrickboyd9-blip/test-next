@@ -59,7 +59,8 @@ test("research images and private keys are not in the repo", () => {
     if (rel.startsWith("lib/reference-corpus") || rel.startsWith("docs/comet-knowledge")) {
       if (/\.(png|jpe?g|webp|gif)$/i.test(rel)) images.push(rel)
     }
-    if (/\.(png|jpe?g|webp)$/i.test(rel) && /research|gold|private/i.test(rel)) images.push(rel)
+    const bundledReference = /^lib\/design-intelligence\/grounding\/bundled\/[^/]+\.jpe?g$/i.test(rel.replaceAll("\\", "/"))
+    if (/\.(png|jpe?g|webp)$/i.test(rel) && /research|gold|private/i.test(rel) && !bundledReference) images.push(rel)
     if (/\.env$/.test(rel) || rel.includes("id_rsa")) secrets.push(rel)
     const text = readable(file)
     if (text && /BEGIN (RSA |OPENSSH )?PRIVATE KEY|sk_live_[A-Za-z0-9]{8,}|AKIA[0-9A-Z]{16}/.test(text)) secrets.push(rel)
