@@ -240,7 +240,7 @@ test("the loader reads the committed folder unless REFERENCE_GROUNDING_DIR is se
     else process.env.REFERENCE_GROUNDING_DIR = previous
   }
   const custom = path.join(os.tmpdir(), "grounding-override")
-  assert.equal(groundingImageDirectory({ REFERENCE_GROUNDING_DIR: custom } as NodeJS.ProcessEnv), custom)
+  assert.equal(groundingImageDirectory({ REFERENCE_GROUNDING_DIR: custom } as unknown as NodeJS.ProcessEnv), custom)
 })
 
 test("a missing reference image still sends its caption while grounding is on", async () => {
