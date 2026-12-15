@@ -27,6 +27,7 @@ function scrub(value: string): string {
     .replace(/\b\d{3}[-.\s]?\d{3}[-.\s]?\d{4}\b/g, "")
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "")
     .replace(/https?:\/\/\S+/gi, "")
+    .replace(/\bcopy\b/gi, "borrow")
     .replace(/\s+/g, " ")
     .trim()
 }
@@ -116,7 +117,7 @@ function c3poPieces(): GroundingPiece[] {
         sourceType: "physical",
         shortSide: Math.min(Number(data.width) || 0, Number(data.height) || 0),
         layout: "photographed",
-        why: captionFor("", pii, national),
+        why: captionFor(notes.split(/(?<=\.)\s/)[0] ?? "", pii, national),
         pii,
         complianceNegative: false,
         mailer,

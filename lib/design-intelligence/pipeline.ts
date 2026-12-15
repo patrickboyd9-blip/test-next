@@ -17,7 +17,10 @@ import {
 import { composeGridCard, type GridCard } from "./grid-composer"
 import { loadLibrary, type LibraryRecord } from "./library"
 import type { DesignRationale, TrimSize } from "./rationale"
-import { citationsForDirection, selectReferences, type DirectionCitation } from "./select"
+import { referenceGroundingEnabled } from "./grounding/flag"
+import { readGroundedImage } from "./grounding/images"
+import { copiesAnyReference } from "./grounding/visual-similarity"
+import { citationsForDirection, groundedImageIds, groundedSelectionNotes, selectReferences, type DirectionCitation, type ReferenceSelection } from "./select"
 import { checkSimilarity, type SimilarityResult } from "./similarity"
 import { requestModelRationale, requestVisionCritique, type ModelUsage } from "./model"
 import { attorneyAdMark } from "./attorney-compliance"
@@ -66,14 +69,14 @@ export async function directOneCard(input: {
   const cardId = input.cardId ?? "card"
   const hits = input.researchHits ?? []
   const tune = layoutTuneFromHits(hits)
-  const cited = citationsForDirection(records, input.brief, directionRecipe({ brief: input.brief, selection, trim, layoutTune: tune ?? undefined }, 0).mode)
+  const cited = citationsForDirection(records, input.brief, directionRecipe({ brief: input.brief, selection, trim, layoutTune: tune ?? undefined }, 0).mode, env, 0)
   const costs: TokenCost[] = []
   let proposed: unknown
   let modelNote: TokenCost | null = null
   if (directorMode(env) === "model") {
     const model = await requestModelRationale({
       brief: input.brief,
-      selection: { ...selection, imageIds: cited.map((item) => item.mmrId) },
+      selection: shownSelection(selection, input.brief, cited, env),
       trim,
       env,
       guidance: formatArtDirectorEvidence(hits),
@@ -87,7 +90,7 @@ export async function directOneCard(input: {
     costs.push(rules)
     logTokenCost(rules)
   }
-  const viewed = await viewSelection(records, { ...selection, imageIds: cited.map((item) => item.mmrId) }, env)
+  const viewed = await viewSelection(records, shownSelection(selection, input.brief, cited, env), env)
   const directed = directDesign({ brief: input.brief, selection, trim, proposed, slot: 0, layoutTune: tune ?? undefined })
   const repaired = repairCard({
     brief: input.brief,
@@ -239,10 +242,10 @@ export async function applyDesignIntelligence(
   let leadRationale: DesignRationale | null = null
   const costs: TokenCost[] = []
   if (selection && directorMode(env) === "model") {
-    const leadCited = citationsForDirection(records, brief, directionRecipe({ brief, selection, trim }, 0).mode)
+    const leadCited = citationsForDirection(records, brief, directionRecipe({ brief, selection, trim }, 0).mode, env, 0)
     const model = await requestModelRationale({
       brief,
-      selection: { ...selection, imageIds: leadCited.map((item) => item.mmrId) },
+      selection: shownSelection(selection, brief, leadCited, env),
       trim,
       env,
       guidance: libraryGuidance,
@@ -260,9 +263,11 @@ export async function applyDesignIntelligence(
     const cited = mergeLibraryCitations(hits, citationsForDirection(
       records,
       brief,
-      directionRecipe({ brief, selection: selectionForSlot, trim, layoutTune: tune ?? undefined }, slot).mode
+      directionRecipe({ brief, selection: selectionForSlot, trim, layoutTune: tune ?? undefined }, slot).mode,
+      env,
+      slot
     ))
-    const viewed = await viewSelection(records, { ...selectionForSlot, imageIds: cited.map((item) => item.mmrId) }, env)
+    const viewed = await viewSelection(records, shownSelection(selectionForSlot, brief, cited, env), env)
     const rationale = directDesign({
       brief,
       selection: selectionForSlot,
@@ -475,6 +480,28 @@ function usageCost(cardId: string, step: TokenCost["step"], usage: ModelUsage | 
   }
 }
 
+function shownSelection(
+  selection: ReferenceSelection,
+  brief: CampaignBrief,
+  cited: DirectionCitation[],
+  env: NodeJS.ProcessEnv
+): ReferenceSelection {
+  if (!referenceGroundingEnabled(env)) return { ...selection, imageIds: cited.map((item) => item.mmrId) }
+  return { ...selection, imageIds: groundedImageIds(brief), imageNotes: groundedSelectionNotes(brief) }
+}
+
+async function criticReferences(brief: CampaignBrief, env: NodeJS.ProcessEnv) {
+  if (!referenceGroundingEnabled(env)) return []
+  const notes = groundedSelectionNotes(brief) ?? []
+  const references = []
+  for (const note of notes) {
+    const image = await readGroundedImage(note.id, env)
+    if (!image) continue
+    references.push({ id: note.id, bytes: image.bytes, mediaType: image.mediaType, caption: note.caption })
+  }
+  return references
+}
+
 function cardCopy(spec: CreativeDirection["spec"], businessName?: string, complianceMark?: string | null): string {
   return [spec.headline, spec.offer, spec.body, spec.phone, spec.website, businessName, complianceMark].filter(Boolean).join(" ")
 }
@@ -505,7 +532,23 @@ async function applyVisionRound(
     )
     return directed
   }
-  const vision = await requestVisionCritique({ png, env, vertical: directed.rationale.vertical })
+  const references = await criticReferences(brief, env)
+  const copied = references.length > 0 ? await copiesAnyReference(png, references.map((item) => item.bytes)) : { tooClose: false, nearest: 1 }
+  if (copied.tooClose) {
+    console.info(`[reference-grounding] ${JSON.stringify({ event: "copy-hit", nearest: Number(copied.nearest.toFixed(3)) })}`)
+    return {
+      ...directed,
+      shown: false,
+      similarity: { ...directed.similarity, tooClose: true, reason: "The card is too close to a shown reference." },
+      critique: { ...directed.critique, passed: false, edit: "Move the layout. It copies a shown reference." },
+    }
+  }
+  const vision = await requestVisionCritique({
+    png,
+    env,
+    vertical: directed.rationale.vertical,
+    references,
+  })
   if (!vision) return directed
   const cost = usageCost(directed.costs[0]?.cardId ?? "card", "critic", vision.usage, env)
   logTokenCost(cost)

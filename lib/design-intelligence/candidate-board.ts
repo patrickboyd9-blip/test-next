@@ -22,7 +22,8 @@ import { loadLibrary, type LibraryRecord } from "./library"
 import { requestModelRationale } from "./model"
 import { criticUsesVision, directorMode, trimFromCanvas } from "./pipeline"
 import { validateDesignRationale, type DesignRationale, type GridName, type TrimSize } from "./rationale"
-import { selectReferences, type ReferenceSelection } from "./select"
+import { referenceGroundingEnabled } from "./grounding/flag"
+import { groundedImageIds, groundedSelectionNotes, selectReferences, type ReferenceSelection } from "./select"
 import { tasteSignalsForOwner } from "./concept-feedback"
 import {
   citationsForFamily,
@@ -174,7 +175,10 @@ export async function rankCandidates(input: {
 }): Promise<BoardResult> {
   const env = input.env ?? process.env
   const records = input.records ?? await safeLibrary()
-  const selection = selectReferences(records, input.brief)
+  const baseSelection = selectReferences(records, input.brief)
+  const selection = referenceGroundingEnabled(env)
+    ? { ...baseSelection, imageIds: groundedImageIds(input.brief), imageNotes: groundedSelectionNotes(input.brief) }
+    : baseSelection
   const tastes = input.tastes ?? await safeTastes()
   const signals = input.signals ?? await safeSignals(input.ownerId)
   const retrieved = retrieveTaste({ tastes, brief: input.brief, signals, limit: 4 })

@@ -26,6 +26,9 @@ export interface ReferenceMailerImage {
   mmrId: string
   mediaType: "image/jpeg" | "image/png" | "image/webp"
   bytes: Buffer
+  /** Set when reference grounding attached a caption. Customers do not see this. */
+  caption?: string
+  pii?: boolean
 }
 
 export function referenceMailerDirectory(): string {

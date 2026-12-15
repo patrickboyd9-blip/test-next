@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto"
 
+import { photoModelReferencesEnabled } from "@/lib/design-intelligence/grounding/flag"
+import { maySendToPhotoModel } from "@/lib/design-intelligence/grounding/guards"
 import { readRasterSize } from "@/lib/print-spec/raster"
 
 import { GENERATED_ASSET_SOURCE_CLASS, type GeneratedAsset, type ImageGenerationAdapter, type ImageGenerationOptions } from "./image-generation"
@@ -147,9 +149,30 @@ export function printResolutionShortfall(pixels: { width: number; height: number
 
 const FULL_BLEED_NOTE = " Full-bleed photograph that fills the entire frame edge to edge. No border, no frame, no mat, no white or gray margin, not a printed photo."
 
+export function photoModelInput(
+  prompt: string,
+  aspectRatio: string,
+  references: readonly { id: string; bytes: Buffer }[] = [],
+  env: NodeJS.ProcessEnv = process.env
+): Record<string, unknown> {
+  const input: Record<string, unknown> = {
+    prompt,
+    aspect_ratio: aspectRatio,
+    output_format: "jpg",
+    resolution: IMAGEN4_RESOLUTION,
+  }
+  if (references.length === 0 || !photoModelReferencesEnabled(env)) return input
+  for (const reference of references) {
+    if (!maySendToPhotoModel(reference.id)) throw new Error(`Refusing to send ${reference.id} to the photo model.`)
+  }
+  input.image_input = references.map((reference) => `data:image/jpeg;base64,${reference.bytes.toString("base64")}`)
+  input.prompt = `${prompt}\n\nThe attached images are style guidance only. Borrow hierarchy, color, and how much of the card is photograph. Do not reproduce logos, wording, people, phone numbers, addresses, or the scene.`
+  return input
+}
+
 export async function generateImagen4Jpeg(
   prompt: string,
-  options: { token: string; aspectRatio: string; fetch?: typeof fetch }
+  options: { token: string; aspectRatio: string; fetch?: typeof fetch; referenceImages?: { id: string; bytes: Buffer }[]; env?: NodeJS.ProcessEnv }
 ): Promise<Buffer> {
   const fetchImpl = options.fetch ?? fetch
   const headers = {
@@ -161,12 +184,7 @@ export async function generateImagen4Jpeg(
     method: "POST",
     headers,
     body: JSON.stringify({
-      input: {
-        prompt,
-        aspect_ratio: options.aspectRatio,
-        output_format: "jpg",
-        resolution: IMAGEN4_RESOLUTION,
-      },
+      input: photoModelInput(prompt, options.aspectRatio, options.referenceImages ?? [], options.env),
     }),
   })
   if (!res.ok) throw imageModelHttpError(res.status, IMAGEN4_IMAGE_MODEL)

@@ -1,3 +1,5 @@
+import { referenceGroundingEnabled } from "./grounding/flag"
+import { readGroundedImage } from "./grounding/images"
 import { readRecordImage } from "./images"
 import type { LibraryRecord } from "./library"
 import type { ReferenceSelection } from "./select"
@@ -25,8 +27,11 @@ export async function viewSelection(
   const views: ImageView[] = []
   for (const id of selection.imageIds) {
     const record = byId.get(id)
-    if (!record) continue
-    const image = await readRecordImage(record, env)
+    const image = record
+      ? await readRecordImage(record, env)
+      : referenceGroundingEnabled(env)
+        ? await readGroundedImage(id, env)
+        : null
     if (!image) continue
     const size = imageSize(image.bytes, image.mediaType)
     views.push({

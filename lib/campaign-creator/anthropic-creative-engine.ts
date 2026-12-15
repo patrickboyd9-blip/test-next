@@ -17,6 +17,8 @@ import {
 import { applyStudioBoard } from "@/lib/design-intelligence/candidate-board"
 
 import { buildCreativeIntelligenceContext } from "./creative-intelligence"
+import { referenceGroundingEnabled } from "@/lib/design-intelligence/grounding/flag"
+import { groundingPreface, loadGroundedMailerImages } from "@/lib/design-intelligence/grounding/images"
 import { loadReferenceMailerImages, type ReferenceMailerImage } from "@/lib/reference-corpus/mailer-images"
 import { stampLibraryResearch } from "@/lib/research-library/evidence"
 import { researchHitsForBrief } from "@/lib/research-library"
@@ -264,9 +266,7 @@ export class AnthropicCreativeEngine implements CreativeEngine {
   ): Promise<GenerateDirectionsResult> {
     const hits = await researchHitsForBrief(input.brief)
     const intelligence = buildCreativeIntelligenceContext(input.brief, { hits })
-    const images = await loadReferenceMailerImages(
-      (intelligence.referenceCards ?? []).map((card) => card.mmrId)
-    )
+    const images = await imagesForDirections(input.brief, (intelligence.referenceCards ?? []).map((card) => card.mmrId))
     return this.generateWithRetry(input.brief, input.canvas, images, input.ownerId, hits, (reasons) =>
       this.requestDirections({
         system: buildGenerateSystemPrompt(input.canvas, intelligence),
@@ -275,6 +275,7 @@ export class AnthropicCreativeEngine implements CreativeEngine {
           reasons
         ),
         images,
+        brief: input.brief,
       })
     )
   }
@@ -306,14 +307,13 @@ export class AnthropicCreativeEngine implements CreativeEngine {
   ): Promise<GenerateDirectionsResult> {
     const hits = await researchHitsForBrief(input.brief)
     const intelligence = buildCreativeIntelligenceContext(input.brief, { hits })
-    const images = await loadReferenceMailerImages(
-      (intelligence.referenceCards ?? []).map((card) => card.mmrId)
-    )
+    const images = await imagesForDirections(input.brief, (intelligence.referenceCards ?? []).map((card) => card.mmrId))
     return this.generateWithRetry(input.brief, input.canvas, images, input.ownerId, hits, (reasons) =>
       this.requestDirections({
         system: buildRegenerateSystemPrompt(input.canvas, intelligence),
         user: withGenerationRetryFeedback(buildRegenerateUserMessage(input), reasons),
         images,
+        brief: input.brief,
       })
     )
   }
@@ -381,6 +381,7 @@ export class AnthropicCreativeEngine implements CreativeEngine {
     system: string
     user: string
     images?: ReferenceMailerImage[]
+    brief?: GenerateDirectionsInput["brief"]
   }): Promise<CreativeDirection[]> {
     const images = input.images ?? []
     const response = await this.client.messages.create({
@@ -403,7 +404,7 @@ export class AnthropicCreativeEngine implements CreativeEngine {
                   })),
                   {
                     type: "text" as const,
-                    text: `${referenceImagePreface(images)}\n\n${input.user}`,
+                    text: `${input.brief && referenceGroundingEnabled() ? groundingPreface(images, input.brief) : referenceImagePreface(images)}\n\n${input.user}`,
                   },
                 ]
               : input.user,
@@ -469,7 +470,7 @@ export class AnthropicCreativeEngine implements CreativeEngine {
       model: MODEL,
       max_tokens: REVIEW_MAX_TOKENS,
       system:
-        "You compare postcard directions with researched mailers. Score craft only. Do not write customer copy. Do not suggest copying a brand, slogan, or logo.",
+        "You compare postcard directions with researched mailers. Score craft only. Do not write customer copy. Do not suggest copying a brand, slogan, or logo. If a direction copies a shown reference, set craftResemblance to 0.",
       messages: [
         {
           role: "user",
@@ -484,7 +485,7 @@ export class AnthropicCreativeEngine implements CreativeEngine {
             })),
             {
               type: "text" as const,
-              text: `Reference mailers are the images. Each direction below is described the way it will be painted. Score hierarchy, legibility at arm's length, offer clarity, photo relevance, and resemblance to the craft of the references. Each score is 0, 1, or 2.\n\n${described}`,
+              text: `Reference mailers are the images. Each direction below is described the way it will be painted. Score hierarchy, legibility at arm's length, offer clarity, photo relevance, and resemblance to the craft of the references. Does this copy any shown reference? Each score is 0, 1, or 2.\n\n${described}`,
             },
           ],
         },
@@ -814,6 +815,18 @@ function isColorBlock(value: unknown): value is ColorBlock {
 function clampScore(value: unknown): number {
   const number = typeof value === "number" ? value : 0
   return Math.max(0, Math.min(2, Math.round(number)))
+}
+
+async function imagesForDirections(brief: GenerateDirectionsInput["brief"], cardIds: string[]): Promise<ReferenceMailerImage[]> {
+  if (!referenceGroundingEnabled()) return loadReferenceMailerImages(cardIds)
+  try {
+    return await loadGroundedMailerImages(brief)
+  } catch (error) {
+    console.info(
+      `[reference-grounding] ${JSON.stringify({ event: "images-failed", error: error instanceof Error ? error.message : "failed" })}`
+    )
+    return []
+  }
 }
 
 function referenceImagePreface(images: ReferenceMailerImage[]): string {

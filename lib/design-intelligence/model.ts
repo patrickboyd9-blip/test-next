@@ -88,6 +88,7 @@ export async function requestVisionCritique(input: {
   png: Buffer
   env: NodeJS.ProcessEnv
   vertical: string
+  references?: { id: string; bytes: Buffer; mediaType: "image/jpeg" | "image/png" | "image/webp"; caption: string }[]
 }): Promise<{ score: number; edit: string; usage: ModelUsage } | null> {
   const apiKey = input.env.ANTHROPIC_API_KEY?.trim()
   if (!apiKey || input.env.DESIGN_CRITIC === "machine") return null
@@ -98,7 +99,7 @@ export async function requestVisionCritique(input: {
       model: input.env.DESIGN_MODEL?.trim() || MODEL,
       max_tokens: 400,
       system:
-        "You score a postcard render against an A+ direct-mail rubric. Return JSON only: {\"score\": number 0-100, \"edit\": \"one structural edit\"}. Do not suggest copying any reference brand, photo, or wording. Medicare must stay calm: no seal, no eagle, no fake deadline.",
+        "You score a postcard render against an A+ direct-mail rubric. Return JSON only: {\"score\": number 0-100, \"edit\": \"one structural edit\", \"copies\": boolean}. Do not suggest copying any reference brand, photo, or wording. Medicare must stay calm: no seal, no eagle, no fake deadline. If the card copies a shown reference, set copies true and score no higher than 40.",
       messages: [
         {
           role: "user",
@@ -107,9 +108,16 @@ export async function requestVisionCritique(input: {
               type: "image",
               source: { type: "base64", media_type: "image/png", data: input.png.toString("base64") },
             },
+            ...(input.references ?? []).flatMap((reference) => [
+              {
+                type: "image" as const,
+                source: { type: "base64" as const, media_type: reference.mediaType, data: reference.bytes.toString("base64") },
+              },
+              { type: "text" as const, text: `Reference ${reference.id}. ${reference.caption}` },
+            ]),
             {
               type: "text",
-              text: `Vertical: ${input.vertical}. Score focal dominance, type scale, one response lockup, calm field, and whether this could be mistaken for a government notice. Anchors are a finished-house card with one numeral (A), a product card with one discount (A-), and a photo with one percent on a white field (A-). Anti-examples wear an official-notice costume.`,
+              text: `Vertical: ${input.vertical}. Score focal dominance, type scale, one response lockup, calm field, and whether this could be mistaken for a government notice. Does this copy any shown reference? Anchors are a finished-house card with one numeral (A), a product card with one discount (A-), and a photo with one percent on a white field (A-). Anti-examples wear an official-notice costume.`,
             },
           ],
         },
@@ -118,7 +126,8 @@ export async function requestVisionCritique(input: {
     const parsed = parseJson(
       response.content.filter((block) => block.type === "text").map((block) => block.text).join("\n")
     ) as { score?: unknown; edit?: unknown } | null
-    const score = typeof parsed?.score === "number" ? Math.max(0, Math.min(100, parsed.score)) : null
+    const copied = (parsed as { copies?: unknown } | null)?.copies === true
+    const score = typeof parsed?.score === "number" ? Math.max(0, Math.min(copied ? 40 : 100, parsed.score)) : null
     if (score === null) return null
     return {
       score,
@@ -183,18 +192,26 @@ function directorUser(
 }
 
 async function imageBlocks(selection: ReferenceSelection, env: NodeJS.ProcessEnv) {
-  const blocks: Array<{ type: "image"; source: { type: "base64"; media_type: "image/jpeg" | "image/png" | "image/webp"; data: string } }> = []
+  const blocks: Array<
+    | { type: "image"; source: { type: "base64"; media_type: "image/jpeg" | "image/png" | "image/webp"; data: string } }
+    | { type: "text"; text: string }
+  > = []
   if (env.DESIGN_DIRECTOR_IMAGES === "off") return blocks
   const { loadLibraryImage } = await import("./images")
+  const { referenceGroundingEnabled } = await import("./grounding/flag")
+  const { readGroundedImage } = await import("./grounding/images")
+  const notes = new Map((selection.imageNotes ?? []).map((note) => [note.id, note.caption]))
+  const grounded = referenceGroundingEnabled(env)
   for (const id of selection.imageIds.slice(0, 4)) {
-    const image = await loadLibraryImage(id, env)
+    const image = grounded ? (await readGroundedImage(id, env)) ?? (await loadLibraryImage(id, env)) : await loadLibraryImage(id, env)
     if (!image) continue
+    const caption = notes.get(id)
+    if (caption) blocks.push({ type: "text", text: caption })
     blocks.push({
       type: "image",
       source: { type: "base64", media_type: image.mediaType, data: image.bytes.toString("base64") },
     })
   }
-  if (blocks.length > 0) return blocks
   return blocks
 }
 
