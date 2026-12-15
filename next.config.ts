@@ -27,6 +27,11 @@ const nextConfig: NextConfig = {
       "./lib/design-intelligence/seed/**/*",
       "./lib/design-intelligence/ad-psych/**/*.md",
     ],
+    // Brackets are glob character classes. A key that ends in /page matches
+    // the studio entry and not /follow-up or /results. The shorter key matches
+    // those child routes too, because the matcher treats the key as a substring.
+    "/app/campaigns/\\[id\\]/page": ["./lib/design-intelligence/grounding/bundled/**/*"],
+    "/app/app/campaigns/\\[id\\]/page": ["./lib/design-intelligence/grounding/bundled/**/*"],
     "/app/campaigns/[id]/guidance": ["./lib/design-intelligence/ad-psych/**/*.md"],
     "/api/cron/design-library": ["./lib/design-intelligence/seed/**/*"],
     "/api/design-library/sync": ["./lib/design-intelligence/seed/**/*"],

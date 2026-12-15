@@ -103,11 +103,16 @@ export function photoReferencesForIndustry(industry: string): string[] {
   return []
 }
 
-function usable(piece: GroundingPiece): boolean {
+/** A catalog row the picker can show. Blocked ids and non-mailers are not candidates. */
+export function isGroundingCandidate(piece: GroundingPiece): boolean {
   if (!piece.mailer || !piece.hasFront || piece.complianceNegative) return false
   if (isNeverUseId(piece.id) || isForbiddenResearchPath(piece.id)) return false
   if (/official notice|negative reference|COMPLIANCE FLAG/i.test(piece.why)) return false
   return true
+}
+
+function usable(piece: GroundingPiece): boolean {
+  return isGroundingCandidate(piece)
 }
 
 function takeFirst(candidates: readonly GroundingPiece[], take: (piece: GroundingPiece | undefined) => boolean): boolean {

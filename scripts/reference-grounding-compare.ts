@@ -112,7 +112,7 @@ async function main(): Promise<void> {
   const replicate = process.env.REPLICATE_API_TOKEN?.trim() ?? ""
   if (live) {
     if (!anthropic || !replicate) {
-      report.note = "Live run was requested, but ANTHROPIC_API_KEY or REPLICATE_API_TOKEN is missing. No model was called. Set both and run again from a machine that has the resized images in .data/reference-grounding/images."
+      report.note = "Live run was requested, but ANTHROPIC_API_KEY or REPLICATE_API_TOKEN is missing. No model was called. Set both and run again. Production reads lib/design-intelligence/grounding/bundled unless REFERENCE_GROUNDING_DIR is set."
     } else {
       report.mode = "live"
       report.rows = []

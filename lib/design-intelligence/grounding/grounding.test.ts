@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { readdirSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
@@ -15,7 +16,9 @@ import { citationsForDirection } from "../select"
 import { entriesFromMandoIndex, entriesFromPhysicalTree, syncReferenceLibraries } from "../sync"
 import { photoModelInput } from "@/lib/campaign-creator/replicate-image-generation"
 import { maySendToPhotoModel, PHOTO_MODEL_FRONT_IDS, PII_REFERENCE_IDS, isPiiReference } from "./guards"
-import { pickGroundedReferences, photoReferencesForIndustry } from "./pick"
+import { GROUNDING_EXCLUSIONS } from "./exclusions"
+import { bundledGroundingDirectory, countGroundingImages, directorReferenceBlocks, groundingImageDirectory, groundingPreface, readGroundedImage } from "./images"
+import { isGroundingCandidate, pickGroundedReferences, photoReferencesForIndustry } from "./pick"
 import { assertCatalogSafe, groundingCatalog, isCuratedGoldId } from "./pool"
 import { hasFlatBlackRedaction } from "./redaction"
 import { GROUNDING_LONG_EDGE, downscaleReference } from "./resize"
@@ -211,6 +214,54 @@ test("a flat black rectangle is rejected and an ordinary photograph is not", asy
     .jpeg()
     .toBuffer()
   assert.equal(await hasFlatBlackRedaction(photo), false)
+})
+
+test("the loader reads the committed folder unless REFERENCE_GROUNDING_DIR is set", async () => {
+  const previous = process.env.REFERENCE_GROUNDING_DIR
+  delete process.env.REFERENCE_GROUNDING_DIR
+  try {
+    assert.equal(groundingImageDirectory(), bundledGroundingDirectory())
+    assert.equal(bundledGroundingDirectory().endsWith(`${path.sep}lib${path.sep}design-intelligence${path.sep}grounding${path.sep}bundled`), true)
+    const candidates = groundingCatalog.filter((piece) => isGroundingCandidate(piece))
+    const expected = candidates.filter((piece) => !GROUNDING_EXCLUSIONS[piece.id]).map((piece) => `${piece.id}.jpg`).sort()
+    const files = readdirSync(bundledGroundingDirectory()).filter((name) => name.endsWith(".jpg")).sort()
+    assert.deepEqual(files, expected)
+    assert.equal(countGroundingImages(), expected.length)
+    const sample = await readGroundedImage("PM-047")
+    assert.equal(sample?.mediaType, "image/jpeg")
+    assert.ok(sample && sample.bytes.length > 0)
+    assert.equal(await readGroundedImage("PM-010"), null)
+    for (const id of Object.keys(GROUNDING_EXCLUSIONS)) {
+      assert.equal(files.includes(`${id}.jpg`), false)
+      assert.equal(candidates.some((piece) => piece.id === id), true)
+    }
+  } finally {
+    if (previous === undefined) delete process.env.REFERENCE_GROUNDING_DIR
+    else process.env.REFERENCE_GROUNDING_DIR = previous
+  }
+  const custom = path.join(os.tmpdir(), "grounding-override")
+  assert.equal(groundingImageDirectory({ REFERENCE_GROUNDING_DIR: custom } as unknown as NodeJS.ProcessEnv), custom)
+})
+
+test("a missing reference image still sends its caption while grounding is on", async () => {
+  const notes = new Map([["PM-010", "Borrow the gutter-card structure."]])
+  const missing = async () => null
+  const grounded = await directorReferenceBlocks(["PM-010"], notes, true, missing)
+  assert.deepEqual(grounded, [{ type: "text", text: "Borrow the gutter-card structure." }])
+  const off = await directorReferenceBlocks(["PM-010"], notes, false, missing)
+  assert.deepEqual(off, [])
+  const jpeg = await sharp({ create: { width: 8, height: 8, channels: 3, background: { r: 1, g: 2, b: 3 } } }).jpeg().toBuffer()
+  const present = await directorReferenceBlocks(["PM-047"], new Map([["PM-047", "Borrow the window offer."]]), true, async () => ({
+    bytes: jpeg,
+    mediaType: "image/jpeg",
+  }))
+  assert.equal(present[0]?.type, "text")
+  assert.equal(present[1]?.type, "image")
+  const preface = groundingPreface([], briefs.roofing!)
+  const roofing = pickGroundedReferences(briefs.roofing!)
+  for (const reference of roofing.references) {
+    assert.ok(preface.includes(`${reference.id}: ${reference.caption}`))
+  }
 })
 
 test("a picture that matches a reference is too close, and a different picture is not", async () => {

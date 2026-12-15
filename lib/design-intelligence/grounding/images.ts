@@ -1,3 +1,4 @@
+import { readdirSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import path from "node:path"
 
@@ -9,20 +10,107 @@ import { isNeverUseId, isPiiReference } from "./guards"
 import { pickGroundedReferences } from "./pick"
 import type { CampaignBrief } from "@/lib/campaign-creator/types"
 
+/**
+ * Committed, downsized fronts. Used when REFERENCE_GROUNDING_DIR is unset.
+ * turbopackIgnore keeps this directory out of every function that imports
+ * the loader. The studio route opts in through outputFileTracingIncludes.
+ */
+export function bundledGroundingDirectory(): string {
+  return path.join(/*turbopackIgnore: true*/ process.cwd(), "lib", "design-intelligence", "grounding", "bundled")
+}
+
 export function groundingImageDirectory(env: NodeJS.ProcessEnv = process.env): string {
   const configured = env.REFERENCE_GROUNDING_DIR?.trim()
   if (configured) return configured
-  return path.join(/*turbopackIgnore: true*/ process.cwd(), ".data", "reference-grounding", "images")
+  return bundledGroundingDirectory()
+}
+
+const IMAGE_FILE = /^[A-Za-z0-9_-]{1,80}\.jpg$/
+
+function jpegNamesIn(directory: string): string[] {
+  return readdirSync(directory).filter((name) => IMAGE_FILE.test(name))
+}
+
+/** Names in the committed folder. The read is ignored by the file tracer. */
+export function bundledGroundingImageNames(): string[] {
+  try {
+    return jpegNamesIn(/*turbopackIgnore: true*/ bundledGroundingDirectory())
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return []
+    throw error
+  }
+}
+
+/** How many reference JPEGs the loader can see. Missing directory counts as zero. */
+export function countGroundingImages(env: NodeJS.ProcessEnv = process.env): number {
+  const configured = env.REFERENCE_GROUNDING_DIR?.trim()
+  if (!configured) return bundledGroundingImageNames().length
+  try {
+    return jpegNamesIn(/*turbopackIgnore: true*/ configured).length
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0
+    throw error
+  }
+}
+
+let libraryLogged = false
+
+/** One line per process, so a deployment log shows whether the folder arrived. */
+export function logGroundingLibrary(env: NodeJS.ProcessEnv = process.env): number {
+  const found = countGroundingImages(env)
+  if (!libraryLogged) {
+    libraryLogged = true
+    console.info(`[reference-grounding] ${JSON.stringify({ event: "library", found })}`)
+  }
+  return found
+}
+
+logGroundingLibrary()
+
+export type DirectorReferenceBlock =
+  | { type: "text"; text: string }
+  | {
+      type: "image"
+      source: { type: "base64"; media_type: LoadedImage["mediaType"]; data: string }
+    }
+
+/**
+ * Caption text is sent even when the file is missing, but only while grounding
+ * is on. With grounding off, a missing file still contributes nothing.
+ */
+export async function directorReferenceBlocks(
+  ids: readonly string[],
+  notes: ReadonlyMap<string, string>,
+  grounded: boolean,
+  loadImage: (id: string) => Promise<LoadedImage | null>
+): Promise<DirectorReferenceBlock[]> {
+  const blocks: DirectorReferenceBlock[] = []
+  for (const id of ids) {
+    const image = await loadImage(id)
+    const caption = notes.get(id)
+    if (!image) {
+      if (grounded && caption) blocks.push({ type: "text", text: caption })
+      continue
+    }
+    if (caption) blocks.push({ type: "text", text: caption })
+    blocks.push({
+      type: "image",
+      source: { type: "base64", media_type: image.mediaType, data: image.bytes.toString("base64") },
+    })
+  }
+  return blocks
 }
 
 /** A resized reference for Claude. PII pieces are allowed here. The photo model uses a separate check. */
 export async function readGroundedImage(id: string, env: NodeJS.ProcessEnv = process.env): Promise<LoadedImage | null> {
   if (!/^[A-Za-z0-9_-]{1,80}$/.test(id) || isNeverUseId(id) || isForbiddenResearchPath(id)) return null
-  const full = path.resolve(/*turbopackIgnore: true*/ groundingImageDirectory(env), `${id}.jpg`)
-  const root = path.resolve(/*turbopackIgnore: true*/ groundingImageDirectory(env))
+  const configured = env.REFERENCE_GROUNDING_DIR?.trim()
+  const root = path.resolve(/*turbopackIgnore: true*/ configured || bundledGroundingDirectory())
+  const full = path.join(/*turbopackIgnore: true*/ root, `${id}.jpg`)
   if (!full.startsWith(root + path.sep)) return null
   try {
-    return { bytes: await readFile(/*turbopackIgnore: true*/ full), mediaType: "image/jpeg" }
+    const bytes = await readFile(/*turbopackIgnore: true*/ full)
+    return { bytes, mediaType: "image/jpeg" }
   } catch (error) {
     const missing = (error as NodeJS.ErrnoException).code === "ENOENT"
     console.info(
@@ -57,7 +145,7 @@ export async function loadGroundedMailerImages(
   return images
 }
 
-export function groundingPreface(images: readonly ReferenceMailerImage[], brief: CampaignBrief): string {
+export function groundingPreface(_images: readonly ReferenceMailerImage[], brief: CampaignBrief): string {
   const pick = pickGroundedReferences(brief)
   const lines = [
     "The images are internal research references. Borrow structure, hierarchy, and where the offer sits.",
@@ -65,7 +153,7 @@ export function groundingPreface(images: readonly ReferenceMailerImage[], brief:
     "Black boxes, if any, are privacy redactions, not design.",
     "The three directions must not all lean on the same pair.",
     ...pick.directionPairs.map((pair, index) => `Direction ${index + 1} may lean on ${pair.join(" and ") || "the written rules"}.`),
-    ...images.map((image) => `${image.mmrId}: ${image.caption ?? "Borrow the structure."}`),
+    ...pick.references.map((reference) => `${reference.id}: ${reference.caption ?? "Borrow the structure."}`),
   ]
   return lines.join("\n")
 }
