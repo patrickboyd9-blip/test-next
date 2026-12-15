@@ -3,7 +3,7 @@ import path from "node:path"
 
 import type { ImageGenerationAdapter } from "@/lib/campaign-creator/image-generation"
 import { POSTCARD_SLOT_ASPECT } from "@/lib/campaign-creator/image-generation"
-import { IMAGEN_IMAGE_MODEL } from "@/lib/campaign-creator/replicate-image-generation"
+import { resolveReplicateImageModel } from "@/lib/campaign-creator/replicate-image-generation"
 
 import { isListedBackgroundPhoto } from "./gallery-curation"
 import {
@@ -106,8 +106,8 @@ export async function runGalleryExpansion(options: ExpansionRunOptions = {}): Pr
   return { planned: jobs.length, requested, saved, spentCents: spent, stopped }
 }
 
-export function expansionModelName(): string {
-  return IMAGEN_IMAGE_MODEL
+export function expansionModelName(env: NodeJS.ProcessEnv = process.env): string {
+  return resolveReplicateImageModel(env)
 }
 
 function usd(cents: number): string {
