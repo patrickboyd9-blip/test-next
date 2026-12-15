@@ -10,7 +10,9 @@ import type { CampaignBrief } from "@/lib/campaign-creator/types"
 import { createFileDocumentStore } from "@/lib/storage/document-store"
 
 import { isForbiddenResearchPath } from "../forbidden-path"
+import { citationsForDirection } from "../select"
 import { entriesFromMandoIndex, entriesFromPhysicalTree, syncReferenceLibraries } from "../sync"
+import { photoModelInput } from "@/lib/campaign-creator/replicate-image-generation"
 import { maySendToPhotoModel, PHOTO_MODEL_FRONT_IDS, PII_REFERENCE_IDS, isPiiReference } from "./guards"
 import { pickGroundedReferences, photoReferencesForIndustry } from "./pick"
 import { assertCatalogSafe, groundingCatalog, isCuratedGoldId } from "./pool"
@@ -143,6 +145,27 @@ test("a plumber and a dentist do not share the hard-coded pair, and each set has
   assert.equal(roofing.industry, "roofing")
   assert.equal(dental.industry, "dental")
   assert.equal(medicare.references.find((item) => item.id === "PM-069")?.caption.includes("privacy redactions"), true)
+})
+
+test("grounding citations follow the brief only when the flag is on", () => {
+  const brief: CampaignBrief = { goal: "Clear clogged drains", offer: "A plumbing repair visit" }
+  const off = citationsForDirection([], brief, "integrated")
+  assert.equal(off.length, 0)
+  const on = citationsForDirection([], brief, "integrated", { REFERENCE_IMAGE_GROUNDING: "on" } as unknown as NodeJS.ProcessEnv, 0)
+  assert.equal(on.some((item) => item.mmrId === "PM-041"), false)
+  assert.ok(on.some((item) => item.mmrId.startsWith("GOLD-") || item.mmrId.startsWith("PM-")))
+})
+
+test("the photo model refuses every piece except the checked fronts", () => {
+  const env = { REFERENCE_IMAGE_GROUNDING: "on", REFERENCE_PHOTO_REFERENCES: "on" } as unknown as NodeJS.ProcessEnv
+  const plain = photoModelInput("A roof", "3:2", [], env)
+  assert.equal("image_input" in plain, false)
+  assert.throws(() => photoModelInput("A roof", "3:2", [{ id: "PM-067", bytes: Buffer.from("no") }], env), /Refusing to send PM-067/)
+  assert.throws(() => photoModelInput("A roof", "3:2", [{ id: "PM-060", bytes: Buffer.from("no") }], env), /Refusing to send PM-060/)
+  const allowed = photoModelInput("A roof", "3:2", [{ id: "PM-066", bytes: Buffer.from("ok") }], env)
+  assert.equal(Array.isArray(allowed.image_input), true)
+  const held = photoModelInput("A roof", "3:2", [{ id: "PM-066", bytes: Buffer.from("ok") }], {} as unknown as NodeJS.ProcessEnv)
+  assert.equal("image_input" in held, false)
 })
 
 test("photo-model references are only the checked fronts", () => {

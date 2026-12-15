@@ -1,5 +1,7 @@
 import type { CampaignBrief } from "@/lib/campaign-creator/types"
 
+import { referenceGroundingEnabled } from "./grounding/flag"
+import { pickGroundedReferences } from "./grounding/pick"
 import { isForbiddenResearchPath } from "./images"
 import {
   gradeRank,
@@ -44,6 +46,8 @@ export interface ReferenceSelection {
   donts: ReferencePick[]
   /** Ids whose images, when the library has them, may be shown to the model. */
   imageIds: string[]
+  /** Captions for grounding images. Absent on the rules path. */
+  imageNotes?: { id: string; caption: string }[]
 }
 
 const PEER_LIMIT = 3
@@ -104,8 +108,11 @@ export function selectReferences(
 export function citationsForDirection(
   records: readonly LibraryRecord[],
   brief: CampaignBrief,
-  mode: string
+  mode: string,
+  env: NodeJS.ProcessEnv = process.env,
+  slot = 0
 ): DirectionCitation[] {
+  if (referenceGroundingEnabled(env)) return groundedCitations(brief, slot)
   const vertical = verticalForBrief(brief)
   const byId = new Map(records.map((record) => [record.id, record]))
   const chosen: LibraryRecord[] = []
@@ -131,6 +138,28 @@ export function citationsForDirection(
     title: record.grade ? `${record.grade} reference` : "Reference",
     whyItWorks: borrowedSentence(record, mode),
   }))
+}
+
+function groundedCitations(brief: CampaignBrief, slot: number): DirectionCitation[] {
+  const pick = pickGroundedReferences(brief)
+  const pair = pick.directionPairs[Math.max(0, Math.min(2, slot))] ?? []
+  return pair.map((id) => {
+    const note = pick.references.find((item) => item.id === id)
+    const why = note?.caption?.trim() || "One subject and one response."
+    return {
+      mmrId: id,
+      title: "Reference",
+      whyItWorks: /[.!?]$/.test(why) ? why : `${why}.`,
+    }
+  })
+}
+
+export function groundedSelectionNotes(brief: CampaignBrief): ReferenceSelection["imageNotes"] {
+  return pickGroundedReferences(brief).references.map((item) => ({ id: item.id, caption: item.caption }))
+}
+
+export function groundedImageIds(brief: CampaignBrief): string[] {
+  return pickGroundedReferences(brief).imageIds
 }
 
 function preferredIds(mode: string, vertical: DesignVertical): string[] {
