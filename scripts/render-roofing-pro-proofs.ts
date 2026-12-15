@@ -67,6 +67,7 @@ type RGB = readonly [number, number, number]
 const CANVAS: Record<PostcardSizeId, { w: number; h: number }> = {
   "5x8": { w: 2550, h: 1650 },
   "6x9": { w: 2850, h: 1950 },
+  "6x11": { w: 3450, h: 1950 },
 }
 
 async function main() {
@@ -86,7 +87,7 @@ async function main() {
     }
   }
 
-  const sheets: Record<PostcardSizeId, string[]> = { "5x8": [], "6x9": [] }
+  const sheets: Record<PostcardSizeId, string[]> = { "5x8": [], "6x9": [], "6x11": [] }
   for (const size of ["5x8", "6x9"] as const) {
     for (const business of BUSINESSES) {
       const photo = photos.get(`${size}:${business.id}`)!

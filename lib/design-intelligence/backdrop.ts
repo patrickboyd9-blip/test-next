@@ -181,7 +181,7 @@ function paintLocalScrim(
     for (let x = x0; x < x1; x += 1) {
       const t = (x - x0) / span
       const along = fromRight ? 1 - t : t
-      const alpha = along < 0.72 ? 0.42 : 0.42 * (1 - (along - 0.72) / 0.28)
+      const alpha = along < 0.94 ? 0.9 : 0.9 * (1 - (along - 0.94) / 0.06)
       const index = (y * width + x) * 3
       rgb[index] = blend(rgb[index] ?? 0, color[0], alpha)
       rgb[index + 1] = blend(rgb[index + 1] ?? 0, color[1], alpha)

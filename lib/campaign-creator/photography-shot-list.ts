@@ -45,15 +45,19 @@ export function cohesivePhotograph(subject: string): string {
 export function buildOpenAIImagePrompt(brief: ImageBrief): string {
   const art = brief.artDirection
   const tone = brief.tone?.trim()
-  const comparison = isComparisonPhotograph(`${art.subject} ${brief.visualDirection}`)
+  const comparison = brief.comparison === true || isComparisonPhotograph(`${art.subject} ${brief.visualDirection}`)
   const subject = comparison ? cohesivePhotograph(art.subject) : art.subject
   const invented = brief.doNotInvent
     .map((item) => `Do not invent ${item}.`)
     .join(" ")
 
+  const owned = brief.campaignSubject
+    ? `Brief subject: ${brief.campaignSubject}. Vertical: ${art.trade}. The photograph must show this subject for this ${art.trade} business. Do not replace it with a hike, a trail, a beach, or another industry.`
+    : `Vertical: ${art.trade}. The photograph must show this ${art.trade} business.`
   return [
     shotLine(brief),
     serviceFrame(brief),
+    owned,
     [
       `Subject and action: ${subject}`,
       art.craft ? `Craft to imitate, not a picture to copy: ${art.craft}` : null,

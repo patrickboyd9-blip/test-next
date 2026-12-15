@@ -347,6 +347,7 @@ function Lockup({ plan, payload }: { plan: PostcardFacePlan; payload: string | n
             color: lockup.phone.color,
             fontFamily: TEXT_CSS,
             fontSize: pointsToCqw(lockup.phone.fontPt, plan.size),
+            overflow: "hidden",
           }}
         >
           {lockup.phone.text}
@@ -361,6 +362,7 @@ function Lockup({ plan, payload }: { plan: PostcardFacePlan; payload: string | n
             color: lockup.website.color,
             fontFamily: TEXT_CSS,
             fontSize: pointsToCqw(lockup.website.fontPt, plan.size),
+            overflow: "hidden",
           }}
         >
           {displayWebsite(lockup.website.text)}
@@ -448,11 +450,11 @@ function scrimGradient(color: string): string {
 }
 
 function localScrimGradient(color: string, fromRight: boolean): string {
-  const solid = withAlpha(color, 0.4)
-  const clear = withAlpha(color, 0)
+  const solid = withAlpha(color, 0.9)
+  const clear = withAlpha(color, 0.72)
   return fromRight
-    ? `linear-gradient(to left, ${solid} 0%, ${solid} 62%, ${clear} 100%)`
-    : `linear-gradient(to right, ${solid} 0%, ${solid} 62%, ${clear} 100%)`
+    ? `linear-gradient(to left, ${solid} 0%, ${solid} 94%, ${clear} 100%)`
+    : `linear-gradient(to right, ${solid} 0%, ${solid} 94%, ${clear} 100%)`
 }
 
 function withAlpha(hex: string, alpha: number): string {

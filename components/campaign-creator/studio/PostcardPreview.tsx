@@ -30,7 +30,7 @@ import {
   resolveAddressSide,
 } from "@/lib/campaign-creator/address-side"
 import { composeAddressSideFace, isSoftFadeBack } from "@/lib/campaign-creator/address-side-layout"
-import { composeGridCard } from "@/lib/design-intelligence/grid-composer"
+import { composeGridCard, rationaleForFailedCutout } from "@/lib/design-intelligence/grid-composer"
 import { isDesignRationale } from "@/lib/design-intelligence/rationale"
 import { composeRoofingProCard } from "@/lib/roofing-pro/compose"
 import { isRoofingProTemplate } from "@/lib/roofing-pro/ids"
@@ -155,9 +155,14 @@ export function PostcardPreview({
         trade: spec.layoutHints?.trade,
       })
     : null
-  const studioCard = proCard ?? (isDesignRationale(spec.designRationale)
+  const studioRationale = isDesignRationale(spec.designRationale)
+    ? generatedAsset?.photoFrame === "cover"
+      ? rationaleForFailedCutout(spec.designRationale)
+      : spec.designRationale
+    : null
+  const studioCard = proCard ?? (studioRationale
     ? composeGridCard({
-        rationale: spec.designRationale,
+        rationale: studioRationale,
         spec: sharedSpec,
         businessName: contact.businessName,
         disclaimer,

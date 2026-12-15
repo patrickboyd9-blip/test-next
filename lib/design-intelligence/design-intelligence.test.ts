@@ -13,7 +13,11 @@ import { decodePng, knockOutPlainBackground, knockOutRgba, plainBackdropJpeg } f
 import { directorUser, schemaExample } from "./model"
 import { critiqueCard } from "./critic"
 import { BENCHMARK_BRIEFS } from "./benchmark"
-import { composeGridCard, paintedTextRects, rectsIntersect, textInsideSafe, URL_MIN_PT } from "./grid-composer"
+import { measureBackdropContrast } from "./backdrop"
+import { contrastRatio } from "./contrast"
+import { buildOpenAIImagePrompt } from "@/lib/campaign-creator/photography-shot-list"
+import { toImageBrief } from "@/lib/campaign-creator/image-brief"
+import { composeGridCard, paintedTextRects, rationaleForFailedCutout, rectsIntersect, textInsideSafe, URL_MIN_PT } from "./grid-composer"
 import {
   discoverLocalImages,
   loadSeedAnalyses,
@@ -789,6 +793,123 @@ test("the benchmark set is the eight briefs and scores stay off the customer cam
   assert.equal(customer.creative.directions[0]?.research?.quality, undefined)
   assert.ok(customer.creative.directions[0]?.spec.designRationale)
 })
+
+test("every composition keeps readable type, a real back, and response devices apart", () => {
+  const roofing = structuredClone(roofingExample) as DesignRationale
+  const spec: CreativeSpec = {
+    headline: "The roof can wait one more storm.",
+    subheadline: "A short visit tells you what the wind did.",
+    offer: "Free inspection this month",
+    phone: "(619) 555-0148",
+    website: "https://northline.example/book",
+    callToAction: "Call or scan",
+    imageryRole: "neighborhood",
+    leadJob: "offer",
+    layoutVariant: "image_grounded",
+    visualDirection: "A person on a coastal trail, smiling on a bright hike with the ocean behind them and no dental office in sight.",
+  }
+  const pale = { rgba: Buffer.alloc(32 * 20 * 4, 245), width: 32, height: 20 }
+  const sizes = ["5x8", "6x9", "6x11"] as const
+  for (const mode of COMPOSITION_BREAKS) {
+    for (const trim of sizes) {
+      const rationale = structuredClone(roofing)
+      rationale.format = { trim, orientation: "landscape" }
+      rationale.grid = { ...rationale.grid, intentional_break: mode }
+      rationale.scale_ratios = { ...rationale.scale_ratios, hero: "headline", offer_to_headline_cap: 0.5 }
+      const card = composeGridCard({ rationale, spec, businessName: "Northline Roofing" })
+      const response = responseBoxes(card.front)
+      for (let index = 0; index < response.length; index += 1) {
+        for (let other = index + 1; other < response.length; other += 1) {
+          assert.equal(
+            rectsIntersect(response[index]!.rect, response[other]!.rect),
+            false,
+            `${mode} ${trim} ${response[index]!.role} overlaps ${response[other]!.role}`
+          )
+        }
+      }
+      assert.ok(card.back.texts.some((text) => text.text.trim().length > 0), `${mode} ${trim} back`)
+      const paper = card.back.palette.paper
+      for (const text of card.back.texts) {
+        if (!text.text.trim()) continue
+        assert.ok(contrastRatio(text.color, paper) >= 4.5, `${mode} ${trim} back ${text.role} ${text.color} on ${paper}`)
+      }
+      if (mode === "full-bleed" || mode === "panel") {
+        const contrast = measureBackdropContrast(card, pale)
+        assert.ok(contrast.worst >= 4.5, `${mode} ${trim} photo contrast ${contrast.worst}`)
+        assert.equal(contrast.failing.length, 0)
+      }
+    }
+  }
+  const bare = structuredClone(roofing)
+  bare.format = { trim: "5x8", orientation: "landscape" }
+  bare.grid = { ...bare.grid, intentional_break: "full-bleed" }
+  bare.scale_ratios = { ...bare.scale_ratios, hero: "headline", offer_to_headline_cap: 0.5 }
+  const unbacked = composeGridCard({ rationale: bare, spec, businessName: "Northline Roofing" })
+  unbacked.front = { ...unbacked.front, shapes: unbacked.front.shapes.filter((shape) => shape.role !== "local-scrim") }
+  const missed = measureBackdropContrast(unbacked, pale)
+  assert.ok(missed.worst < 4.5)
+})
+
+test("every mode's photo prompt names the brief subject, not a borrowed trail", () => {
+  const roofing = structuredClone(roofingExample) as DesignRationale
+  const campaign: CampaignBrief = {
+    goal: "Book a dental cleaning",
+    offer: "A new-patient cleaning",
+    businessInfo: { name: "Elm Dental" },
+    audience: { description: "Families" },
+  }
+  for (const mode of COMPOSITION_BREAKS) {
+    const rationale = structuredClone(roofing)
+    rationale.vertical = "general_local_service"
+    rationale.grid = { ...rationale.grid, intentional_break: mode }
+    const spec: CreativeSpec = {
+      headline: "The visit you keep putting off",
+      offer: "A new-patient cleaning",
+      imageryRole: "neighborhood",
+      leadJob: "offer",
+      layoutVariant: "image_grounded",
+      visualDirection: "A person on a coastal trail, smiling on a bright hike with the ocean behind them.",
+      designRationale: rationale,
+    }
+    const brief = toImageBrief(spec, {
+      campaign,
+      variationKey: mode,
+      researchPhotoNote: "A person on a coastal trail, bright hike, borrowed from another mailer.",
+    })
+    assert.ok(brief)
+    const prompt = buildOpenAIImagePrompt(brief)
+    assert.match(prompt, /A new-patient cleaning/)
+    assert.match(prompt, /dental/i)
+    assert.doesNotMatch(prompt, /coastal trail|bright hike/i)
+  }
+})
+
+test("a failed cutout becomes a cover photograph instead of a gray plate in the subject hole", () => {
+  const roofing = structuredClone(roofingExample) as DesignRationale
+  roofing.format = { trim: "5x8", orientation: "landscape" }
+  roofing.grid = { ...roofing.grid, intentional_break: "integrated" }
+  const spec: CreativeSpec = {
+    headline: "Wind damage? Free roof check.",
+    offer: "Free inspection",
+    phone: "(619) 555-0148",
+    website: "northline.example/book",
+  }
+  const switched = rationaleForFailedCutout(roofing)
+  assert.equal(switched.grid.intentional_break, "full-bleed")
+  const card = composeGridCard({ rationale: switched, spec, businessName: "Northline Roofing", photoAsCover: true })
+  assert.equal(card.front.photos.some((slot) => slot.treatment === "cutout"), false)
+  assert.equal(card.front.photos.some((slot) => slot.treatment === "cover"), true)
+  assert.ok(card.front.photos.some((slot) => slot.rect.w >= 7))
+})
+
+function responseBoxes(plan: Parameters<typeof paintedTextRects>[0]): Array<{ role: string; rect: { x: number; y: number; w: number; h: number } }> {
+  const lock = plan.lockup
+  const items: Array<{ role: string; rect: { x: number; y: number; w: number; h: number } }> = []
+  if (lock && lock.qrRect.w > 0.05) items.push({ role: "qr", rect: lock.qrRect })
+  if (lock?.phone?.text) items.push({ role: "phone", rect: lock.phone.rect })
+  if (lock?.website?.text) items.push({ role: "url", rect: lock.website.rect })
+  return items
+}
 
 function intersectingPairs(plan: Parameters<typeof paintedTextRects>[0]): string[] {
   const boxes = paintedTextRects(plan)

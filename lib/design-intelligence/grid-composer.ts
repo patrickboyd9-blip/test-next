@@ -49,6 +49,8 @@ export interface GridComposeInput {
   license?: string | null
   /** Return lines for the message column. The mailing panel stays blank. */
   returnAddress?: string | null
+  /** The cutout backdrop would not come off. Paint the original photograph as a cover. */
+  photoAsCover?: boolean
 }
 
 export interface GridCard {
@@ -61,7 +63,23 @@ export interface GridCard {
   panel: InchRect
 }
 
+/**
+ * A cutout that will not knock out should not stay a gray plate in the subject hole.
+ * The card becomes a full-bleed cover, with type on the scrim.
+ */
+export function rationaleForFailedCutout<T extends DesignRationale>(rationale: T): T {
+  if (rationale.grid.intentional_break !== "integrated") return rationale
+  return {
+    ...rationale,
+    grid: { ...rationale.grid, name: "full-bleed-plus-panel", intentional_break: "full-bleed" },
+    photo_brief: { ...rationale.photo_brief, placement: "full_bleed" },
+  }
+}
+
 export function composeGridCard(input: GridComposeInput): GridCard {
+  if (input.photoAsCover && input.rationale.grid.intentional_break === "integrated") {
+    return composeGridCard({ ...input, rationale: rationaleForFailedCutout(input.rationale), photoAsCover: false })
+  }
   const trim = trimInches(input.rationale.format.trim)
   const pairing: FontPairingId = input.rationale.font_pairing
     ?? (input.rationale.vertical === "medicare_insurance" ? "letter" : "trade")
@@ -77,7 +95,8 @@ export function composeGridCard(input: GridComposeInput): GridCard {
   const darkField = mode === "dark-offer-field"
   const onPhotograph = mode === "full-bleed"
   const panelFill = darkField ? palette.field : paper
-  const typeBackdrop = onPhotograph ? (seat?.ink === "dark" ? "#F4F1EA" : "#141414") : panelFill
+  const scrimFill = "#14120F"
+  const typeBackdrop = onPhotograph ? scrimFill : panelFill
   const ink = inkForBackground(typeBackdrop)
   const accent = input.rationale.palette.accent_hex
   const responseOnPhoto = mode === "type-led"
@@ -160,12 +179,12 @@ export function composeGridCard(input: GridComposeInput): GridCard {
   if (responseBand) {
     shapes.push({ id: "response-band", role: "band", rect: responseBand, fill: responseFill })
   }
-  if (seat?.scrim) {
+  if (onPhotograph || seat?.scrim) {
     shapes.push({
       id: "type-scrim",
       role: "local-scrim",
       rect: regions.panel,
-      fill: seat.ink === "dark" ? "#F7F4EE" : "#14120F",
+      fill: onPhotograph ? scrimFill : seat?.ink === "dark" ? "#F7F4EE" : scrimFill,
     })
   }
 
@@ -199,7 +218,7 @@ export function composeGridCard(input: GridComposeInput): GridCard {
     ].filter((item) => item.length > 0),
   }
 
-  const back = paintBack(input, palette, pairing, ink, clean(input.businessName), phone, website)
+  const back = paintBack(input, palette, pairing, backInkFor(palette), clean(input.businessName), phone, website)
 
   const headlineText = texts.find((text) => text.role === "headline")
   return finishCard({
@@ -457,7 +476,7 @@ function shiftFitted(text: FittedText, shift: number): FittedText {
   return { ...text, rect: { ...text.rect, y: round2(text.rect.y - shift) } }
 }
 
-function shrinkToInk(text: FittedText, pairing: FontPairingId): FittedText {
+function shrinkToInk(text: FittedText, pairing: FontPairingId, keepWidth = false): FittedText {
   if (!text.text || text.lines.length === 0) return text
   const em = text.font === "display" ? PAIRING_MEASURE[pairing].display : PAIRING_MEASURE[pairing].text
   const factor = paintedLineFactor(text)
@@ -473,7 +492,7 @@ function shrinkToInk(text: FittedText, pairing: FontPairingId): FittedText {
     rect: {
       x: text.rect.x,
       y: text.rect.y,
-      w: round2(Math.min(text.rect.w, width + 0.04)),
+      w: keepWidth ? text.rect.w : round2(Math.min(text.rect.w, width + 0.04)),
       h: round2(Math.max(0.16, painted * 1.04)),
     },
   }
@@ -647,7 +666,7 @@ function composeOfferStrip(
     h: QR_IN,
   }
   const phoneW = 2.15
-  const phoneX = round2(qrRect.x - phoneW - 0.12)
+  const phoneX = round2(qrRect.x - phoneW - 0.16)
   const offerX = SAFE_IN
   const offerW = round2(phoneX - offerX - 0.14)
   const offerColor = contrastRatio(accent, bandFill) >= 4.5 ? accent : bandInk
@@ -694,7 +713,7 @@ function composeOfferStrip(
     color: bandInk,
     minPt: trim.h >= 6 ? 14 : 13,
     maxPt: 18,
-  }), pairing)
+  }), pairing, true)
   const websiteText = shrinkToInk(fitText({
     text: website,
     rect: {
@@ -763,6 +782,12 @@ function composeOfferStrip(
   }, input)
 }
 
+/** The back is cream paper. Front ink is often white, and white on cream reads as a blank back. */
+function backInkFor(palette: VerticalPalette): string {
+  const paper = isLight(palette.paper) ? palette.paper : "#F4F1EA"
+  return inkForBackground(paper)
+}
+
 function paintBack(
   input: GridComposeInput,
   palette: VerticalPalette,
@@ -777,11 +802,11 @@ function paintBack(
   return composeBack({
     style,
     photoSubject,
+    ink: style === "soft-fade" ? ink : backInkFor(palette),
     trim: input.rationale.format.trim,
     geometry: input.rationale.format.trim === "6x9" ? buildPostcard6x9PrintSpec() : buildPostcard5x8PrintSpec(),
     palette,
     pairing,
-    ink,
     businessName,
     phone,
     website,
@@ -901,6 +926,7 @@ function composeBackRaw(input: {
 }
 
 export function trimInches(size: TrimSize): { w: number; h: number } {
+  if (size === "6x11") return { w: 11, h: 6 }
   return size === "6x9" ? { w: 9, h: 6 } : { w: 8, h: 5 }
 }
 
@@ -1163,17 +1189,19 @@ function placeResponse(input: {
   urlMin?: number
 }): { qrRect: InchRect; phone: FittedText; website: FittedText; stackBottom: number; stackRoom: number } {
   const websiteH = input.website.trim() ? 0.26 : 0
-  const gap = input.website.trim() ? 0.08 : 0
+  const gap = input.website.trim() ? 0.1 : 0
   const includeQr = input.website.trim().length > 0
-  const rowH = includeQr ? QR_IN : 0.4
+  const phoneH = 0.4
+  const gutter = 0.2
+  const rowH = includeQr ? QR_IN : phoneH
   const lockupH = rowH + gap + websiteH
   const lockupTop = input.content.y + input.content.h - lockupH
   const qrRect: InchRect = includeQr
     ? { x: input.content.x, y: lockupTop, w: QR_IN, h: QR_IN }
     : { x: input.content.x, y: lockupTop, w: 0, h: 0 }
-  const textX = includeQr ? qrRect.x + qrRect.w + 0.12 : input.content.x
-  const textW = Math.max(0.8, input.content.x + input.content.w - textX)
-  const phoneH = 0.4
+  const textX = includeQr ? round2(qrRect.x + qrRect.w + gutter) : input.content.x
+  const textRight = input.content.x + input.content.w
+  const textW = Math.max(0.8, round2(textRight - textX))
   const phone = fitText({
     text: input.phone,
     rect: { x: textX, y: lockupTop + (rowH - phoneH) / 2, w: textW, h: phoneH },
@@ -1183,9 +1211,10 @@ function placeResponse(input: {
     minPt: 16,
     maxPt: input.content.w >= 6 ? 22 : 20,
   })
+  const websiteY = round2(lockupTop + rowH + gap)
   const website = fitText({
     text: input.website,
-    rect: { x: input.content.x, y: lockupTop + rowH + gap, w: input.content.w, h: websiteH || 0.05 },
+    rect: { x: input.content.x, y: websiteY, w: input.content.w, h: websiteH || 0.05 },
     role: "label",
     pairing: input.pairing,
     color: input.ink,

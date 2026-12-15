@@ -44,7 +44,7 @@ export const COMPOSITION_BREAKS = [
   "type-led",
   "calm-column",
 ] as const
-export const TRIM_SIZES = ["5x8", "6x9"] as const
+export const TRIM_SIZES = ["5x8", "6x9", "6x11"] as const
 export type TrimSize = (typeof TRIM_SIZES)[number]
 
 export interface DesignRationale {

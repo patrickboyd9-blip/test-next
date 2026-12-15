@@ -31,7 +31,8 @@ test("the print file reads the saved final photograph, including one stored as b
   const campaignId = "camp-print-photo"
   const directionId = "dir-final"
   const creative = spec()
-  const fingerprint = fingerprintForSpec(creative, imageBriefContextFor(directionId))
+  const brief = { goal: "Fill the room" }
+  const fingerprint = fingerprintForSpec(creative, imageBriefContextFor(directionId, brief))
   assert.ok(fingerprint)
   const fileName = `${studioImageFileBase(directionId, fingerprint, "final")}.png`
   const dir = path.join(defaultStudioImageCacheRoot(), campaignId)
@@ -42,7 +43,7 @@ test("the print file reads the saved final photograph, including one stored as b
 
   const campaign = {
     id: campaignId,
-    brief: { goal: "Fill the room" },
+    brief,
     mailPiece: {
       id: "piece-1",
       version: 1,

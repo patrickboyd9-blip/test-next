@@ -76,7 +76,11 @@ test("small type on a light photograph fails 7:1 until a scrim and dark ink", ()
   const bare = composeGridCard({ rationale: directed.rationale, spec, businessName: "Northline" })
   const light = flatPhoto(220, 220, 220)
   const washed = measurePlanContrast(bare.front, light)
-  assert.ok(washed.smallFailing.length > 0)
+  const stripped = measurePlanContrast({ ...bare.front, shapes: bare.front.shapes.filter((shape) => shape.role !== "local-scrim" && shape.role !== "scrim" && shape.role !== "calm-field" && shape.role !== "type-panel" && shape.role !== "band") }, light)
+  assert.ok(stripped.smallFailing.length > 0 || stripped.failing.length > 0)
+  if (bare.front.shapes.some((shape) => shape.role === "local-scrim" || shape.role === "type-panel" || shape.role === "calm-field")) {
+    assert.equal(washed.smallFailing.length, 0)
+  }
 
   const seated = composeGridCard({
     rationale: {
@@ -175,7 +179,8 @@ test("the critic samples the real photograph, then one scrim round clears small 
   }
   const light = flatPhoto(220, 220, 220)
   const bare = composeGridCard({ rationale, spec, businessName: "Northline" })
-  const washed = critiqueCard(bare, rationale, `${spec.headline} ${spec.offer}`, light)
+  const strippedCard = { ...bare, front: { ...bare.front, shapes: bare.front.shapes.filter((shape) => shape.role !== "local-scrim" && shape.role !== "scrim" && shape.role !== "calm-field" && shape.role !== "type-panel" && shape.role !== "band") } }
+  const washed = critiqueCard(strippedCard, rationale, `${spec.headline} ${spec.offer}`, light)
   assert.equal(washed.autoFails.includes("AF1"), true)
 
   const finished = finishCardOnPhoto({

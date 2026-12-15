@@ -77,6 +77,7 @@ export function templatesForPalette(palette: string): readonly PostcardTemplateI
 }
 
 export function trimInches(size: PostcardSizeId): { w: number; h: number } {
+  if (size === "6x11") return { w: 11, h: 6 }
   return size === "6x9" ? { w: 9, h: 6 } : { w: 8, h: 5 }
 }
 

@@ -37,7 +37,7 @@ import {
   studioCompositionDerivation,
   typeOnlyRealization,
 } from "./studio-composition-derivation"
-import { composeGridCard } from "@/lib/design-intelligence/grid-composer"
+import { composeGridCard, rationaleForFailedCutout } from "@/lib/design-intelligence/grid-composer"
 import type { PostcardFacePlan } from "@/lib/postcard-layouts/compose"
 import { skyRail } from "@/lib/design-intelligence/refine-note"
 import { isDesignRationale, type TypeSeat } from "@/lib/design-intelligence/rationale"
@@ -106,9 +106,10 @@ export function PostcardFrontFace({
     const seat = stored?.refine?.skySide
       ? skyRail(measured ?? stored.type_seat)
       : stored?.type_seat ?? measured ?? undefined
-    const cardFront = preparedFront ?? (stored
+    const seated = stored ? (seat ? { ...stored, type_seat: seat } : stored) : null
+    const cardFront = preparedFront ?? (seated
       ? composeGridCard({
-          rationale: seat ? { ...stored, type_seat: seat } : stored,
+          rationale: cutoutAsCover ? rationaleForFailedCutout(seated) : seated,
           spec: {
             ...spec,
             phone: contact.phone ?? spec.phone,

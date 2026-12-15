@@ -86,11 +86,11 @@ function cardHtml(plan: PostcardFacePlan, qrPayload: string, ppi?: number, photo
       )
     } else if (shape.role === "local-scrim") {
       const fromRight = shape.rect.x > trim.w * 0.45
-      const solid = withAlpha(shape.fill, 0.4)
-      const clear = withAlpha(shape.fill, 0)
+      const solid = withAlpha(shape.fill, 0.9)
+      const clear = withAlpha(shape.fill, 0.72)
       const gradient = fromRight
-        ? `linear-gradient(to left, ${solid} 0%, ${solid} 62%, ${clear} 100%)`
-        : `linear-gradient(to right, ${solid} 0%, ${solid} 62%, ${clear} 100%)`
+        ? `linear-gradient(to left, ${solid} 0%, ${solid} 94%, ${clear} 100%)`
+        : `linear-gradient(to right, ${solid} 0%, ${solid} 94%, ${clear} 100%)`
       parts.push(`<div data-role="local-scrim" style="${box(shape.rect, trim)}background:${gradient};"></div>`)
     } else {
       parts.push(shapeDiv(shape.rect, trim, shape.fill, shape.role))

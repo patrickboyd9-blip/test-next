@@ -36,7 +36,7 @@ export const POSTCARD_TEMPLATE_IDS = [
 
 export type PostcardTemplateId = (typeof POSTCARD_TEMPLATE_IDS)[number]
 
-export const POSTCARD_SIZES = ["5x8", "6x9"] as const
+export const POSTCARD_SIZES = ["5x8", "6x9", "6x11"] as const
 export type PostcardSizeId = (typeof POSTCARD_SIZES)[number]
 
 export const FONT_PAIRINGS = ["trade", "signal", "letter"] as const

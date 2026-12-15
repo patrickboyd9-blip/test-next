@@ -44,7 +44,7 @@
       "additionalProperties": false,
       "required": ["trim", "orientation"],
       "properties": {
-        "trim": { "type": "string", "enum": ["5x8", "6x9"] },
+        "trim": { "type": "string", "enum": ["5x8", "6x9", "6x11"] },
         "orientation": { "type": "string", "enum": ["landscape", "portrait"] }
       }
     },

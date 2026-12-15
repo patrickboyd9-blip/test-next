@@ -86,12 +86,32 @@ export interface ImageBrief {
    * Omitted from the photo cache key so attaching the file does not regenerate the picture.
    */
   customerLogo?: boolean
+  /** Offer and goal from the campaign. Every layout's photograph has to depict this. */
+  campaignSubject?: string
+  /** The conceived direction was a before/after. The prompt asks for one frame. */
+  comparison?: boolean
 }
 
 /** Null when the brief's photo matches its headline; otherwise the problem. */
 export function imageBriefDamageMismatch(spec: Pick<CreativeSpec, "headline">, brief: ImageBrief | null): string | null {
   if (!brief || brief.artDirection.trade !== "roofing") return null
   return roofDamagePhotoMismatch(spec.headline, `${brief.artDirection.subject} ${brief.visualDirection}`)
+}
+
+/** The words the photograph has to include: what this campaign is selling. */
+export function campaignSubjectLine(campaign: CampaignBrief | undefined): string {
+  return [campaign?.offer, campaign?.goal]
+    .map((value) => value?.replace(/\s+/g, " ").trim() ?? "")
+    .filter((value, index, all) => value.length > 0 && all.indexOf(value) === index)
+    .join(". ")
+}
+
+/** A reference caption may suggest craft. It may not swap in a hike, a trail, or another trade. */
+function researchNoteServesBrief(note: string, subject: string, trade: string): boolean {
+  const scenic = /\b(hike|hiking|trail|beach|boardwalk|coastal path)\b/i.test(note)
+  if (scenic && !/\b(hike|hiking|trail|beach|boardwalk)\b/i.test(subject)) return false
+  if (trade === "dental" && !/\b(dental|dentist|teeth|tooth|hygien|operatory|patient)\b/i.test(note) && scenic) return false
+  return true
 }
 
 function isImageBriefRole(
@@ -136,6 +156,7 @@ export function toImageBrief(
   if (!isImageBriefLeadJob(spec.leadJob)) return null
 
   const visualDirection = spec.visualDirection?.trim() ?? ""
+  const comparison = /\b(before\s*(?:\/|&|and|-)\s*after|before-and-after|diptych|side[\s-]by[\s-]side)\b/i.test(visualDirection)
   if (!visualDirection) return null
 
   const occupancy = occupancyFromSpec(spec)
@@ -158,6 +179,7 @@ export function toImageBrief(
     }),
     lookBlock: buildCampaignLookBlock(context.campaign),
   }
+  if (comparison) brief.comparison = true
 
   if (spec.tone?.trim()) {
     brief.tone = spec.tone
@@ -216,8 +238,20 @@ export function toImageBrief(
     if (nobody && typeof brief.lookBlock === "string") brief.lookBlock = brief.lookBlock.replace(/\s*Wardrobe:[^.]*\./, " No people in frame.")
   }
 
+  const owned = campaignSubjectLine(context.campaign)
+  if (owned) {
+    brief.campaignSubject = owned
+    if (!brief.artDirection.subject.toLowerCase().includes(owned.toLowerCase())) {
+      brief.artDirection = { ...brief.artDirection, subject: `${owned}. ${brief.artDirection.subject}` }
+    }
+  }
+
   const researchNote = context.researchPhotoNote?.trim()
-  if (researchNote && (!context.campaign || photoFits(researchNote, context.campaign))) {
+  if (
+    researchNote &&
+    (!context.campaign || photoFits(researchNote, context.campaign)) &&
+    researchNoteServesBrief(researchNote, owned, brief.artDirection.trade)
+  ) {
     brief.artDirection = {
       ...brief.artDirection,
       subject: `${brief.artDirection.subject} Photograph direction from researched mailers, as a description only: ${researchNote}`,
