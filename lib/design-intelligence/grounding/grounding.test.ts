@@ -93,7 +93,7 @@ test("gold rows stay out of the library until grounding is on, and only the cura
   }
   const offDir = await mkdtemp(path.join(os.tmpdir(), "ground-off-"))
   const off = await syncReferenceLibraries({
-    env: { RESEARCH_GITHUB_TOKEN: "test" } as NodeJS.ProcessEnv,
+    env: { RESEARCH_GITHUB_TOKEN: "test" } as unknown as NodeJS.ProcessEnv,
     reader,
     store: createFileDocumentStore(offDir),
     now: "2026-12-15T00:00:00.000Z",
@@ -102,7 +102,7 @@ test("gold rows stay out of the library until grounding is on, and only the cura
   assert.ok(off.added.includes("MMR-777"))
   const onDir = await mkdtemp(path.join(os.tmpdir(), "ground-on-"))
   const on = await syncReferenceLibraries({
-    env: { RESEARCH_GITHUB_TOKEN: "test", REFERENCE_IMAGE_GROUNDING: "on" } as NodeJS.ProcessEnv,
+    env: { RESEARCH_GITHUB_TOKEN: "test", REFERENCE_IMAGE_GROUNDING: "on" } as unknown as NodeJS.ProcessEnv,
     reader,
     store: createFileDocumentStore(onDir),
     now: "2026-12-15T00:00:00.000Z",
