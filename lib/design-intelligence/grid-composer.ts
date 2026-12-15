@@ -16,7 +16,7 @@ import { buildPostcard6x9PrintSpec } from "@/lib/print-spec/postcard-6x9-print-s
 import type { CompositionMode } from "./art-director"
 import { offerPhraseStaysTogether, resolveFrontCopy } from "./offer-copy"
 import { contrastRatio, inkForBackground, isLight, relativeLuminance } from "./contrast"
-import type { DesignRationale, DesignVertical, TrimSize, TypeSeat } from "./rationale"
+import { supportsCompositionBreak, type DesignRationale, type DesignVertical, type TrimSize, type TypeSeat } from "./rationale"
 import {
   briefShowsPerson,
   emptyShare,
@@ -989,19 +989,27 @@ export function textInsideSafe(rect: InchRect, size: TrimSize): boolean {
   )
 }
 
-const COMPOSITION_MODES = [
-  "integrated",
-  "full-bleed",
-  "panel",
-  "dark-offer-field",
-  "overlapping-card",
-  "type-led",
-  "calm-column",
-] as const satisfies readonly CompositionMode[]
-
 /** True when compositionMode will paint this break instead of the overlapping-card fallback. */
 export function supportsCompositionMode(mode: string): mode is CompositionMode {
-  return (COMPOSITION_MODES as readonly string[]).includes(mode)
+  return supportsCompositionBreak(mode)
+}
+
+/**
+ * A model often writes the break as a sentence. Map the obvious ones onto a
+ * mode the painter knows. Anything else stays free text and fails validation.
+ */
+export function mapCompositionMode(text: string): CompositionMode | null {
+  const compact = text.trim().toLowerCase().replace(/[\s_]+/g, "-")
+  if (supportsCompositionMode(compact)) return compact
+  const raw = text.trim().toLowerCase()
+  if (/full[-\s]?bleed/.test(raw)) return "full-bleed"
+  if (/overlap/.test(raw)) return "overlapping-card"
+  if (/type[-\s]?led/.test(raw)) return "type-led"
+  if (/calm/.test(raw)) return "calm-column"
+  if (/dark/.test(raw) && /(panel|field|band|third|bar)/.test(raw)) return "dark-offer-field"
+  if (/cut-?out|integrated|open canvas/.test(raw)) return "integrated"
+  if (/\bpanel\b|\bcolumn\b/.test(raw)) return "panel"
+  return null
 }
 
 export function compositionMode(rationale: DesignRationale): CompositionMode {

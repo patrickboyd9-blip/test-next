@@ -21,7 +21,7 @@
   "grid": {
     "name": "split-40-60",
     "alignment": "left",
-    "intentional_break": "none"
+    "intentional_break": "panel"
   },
   "scale_ratios": {
     "hero": "offer",

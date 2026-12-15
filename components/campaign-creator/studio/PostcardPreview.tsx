@@ -245,6 +245,7 @@ export function PostcardPreview({
       photoSrc={sources[0] ?? imagery.src}
       alternatePhotoSrc={sources[1] ?? null}
       cutoutSrc={generatedAsset?.src ?? null}
+      cutoutAsCover={generatedAsset?.photoFrame === "cover"}
       thumbnailSrc={imagery.src && imagery.src !== generatedAsset?.src ? imagery.src : null}
       showMonogram={imagery.showMonogram}
       contact={contact}

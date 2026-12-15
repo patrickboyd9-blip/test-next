@@ -98,7 +98,8 @@
         "alignment": { "type": "string", "enum": ["left", "center"] },
         "intentional_break": {
           "type": "string",
-          "description": "The one allowed break, or 'none'."
+          "enum": ["integrated", "full-bleed", "panel", "dark-offer-field", "overlapping-card", "type-led", "calm-column"],
+          "description": "Exactly one painter mode. Not a sentence."
         }
       }
     },

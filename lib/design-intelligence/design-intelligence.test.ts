@@ -8,7 +8,7 @@ import { campaignForCustomer } from "@/lib/campaign-creator/customer-campaign"
 import type { Campaign, CampaignBrief, CreativeSpec } from "@/lib/campaign-creator/types"
 import { createFileDocumentStore } from "@/lib/storage/document-store"
 
-import { directDesign, directionRecipe, sameComposition, usesSeparatedPanel } from "./art-director"
+import { coerceModelRationale, directDesign, directionRecipe, sameComposition, usesSeparatedPanel } from "./art-director"
 import { decodePng, knockOutPlainBackground, knockOutRgba, plainBackdropJpeg } from "./cutout"
 import { directorUser, schemaExample } from "./model"
 import { critiqueCard } from "./critic"
@@ -20,7 +20,7 @@ import {
   localReferenceRoot,
 } from "./library"
 import { criticUsesVision, directOneCard, directorMode } from "./pipeline"
-import { HERO_SCALES, OFFER_KINDS, PALETTE_EMOTIONS, validateDesignRationale, type DesignRationale } from "./rationale"
+import { COMPOSITION_BREAKS, HERO_SCALES, OFFER_KINDS, PALETTE_EMOTIONS, PHOTO_MODES, validateDesignRationale, type DesignRationale } from "./rationale"
 import { citationsForDirection, selectReferences } from "./select"
 import { checkSimilarity } from "./similarity"
 import {
@@ -340,6 +340,17 @@ test("a model plan changes the finished card only when grounding is on", () => {
   assert.equal(fallen.rationale.grid.name, recipe.grid)
   assert.equal(fallen.rationale.grid.intentional_break, recipe.mode)
   assert.equal(fallen.rationale.scale_ratios.hero, recipe.hero)
+  const sentence = structuredClone(model) as DesignRationale
+  sentence.grid = { name: "bands", alignment: "center", intentional_break: "a solid dark panel cuts across the lower third" }
+  sentence.density_targets = { ...sentence.density_targets, boxed_modules_max: 1 as 3, starbursts_max: 0 as 1 }
+  assert.equal(validateDesignRationale(sentence).ok, false)
+  const spoken = directDesign({ brief, selection, trim: "5x8", slot: 0, proposed: sentence, env: onEnv })
+  assert.equal(spoken.source, "model")
+  assert.equal(spoken.rationale.grid.intentional_break, "dark-offer-field")
+  assert.equal(spoken.rationale.grid.name, "bands")
+  assert.equal(spoken.rationale.density_targets.boxed_modules_max, 3)
+  assert.equal(spoken.rationale.density_targets.starbursts_max, 1)
+  assert.equal((coerceModelRationale(sentence) as DesignRationale).grid.intentional_break, "dark-offer-field")
 })
 
 test("a medicare model plan still leaves the card calm and readable", () => {
@@ -384,6 +395,10 @@ test("the director prompt shows a format example and the validator's allowed val
   const prompt = directorUser(brief, selection, "5x8")
   assert.ok(prompt.includes(example))
   assert.match(example, /FORMAT EXAMPLE ONLY \(do not copy its layout choices\)/)
+  assert.match(example, new RegExp(`grid\\.intentional_break must be exactly one of ${COMPOSITION_BREAKS.join(", ")}`))
+  assert.match(example, /offer_to_body must be at least 1\.5/)
+  assert.match(example, new RegExp(`photo_brief\\.mode must be one of ${PHOTO_MODES.join(", ")}`))
+  assert.match(example, /type_pairing\.family_count must be 1 or 2/)
   assert.match(example, new RegExp(`palette\\.emotion must be one of ${PALETTE_EMOTIONS.join(", ")}`))
   assert.match(example, /boxed_modules_max must be 3 and starbursts_max must be 1/)
   assert.match(example, /When the headline is the hero the offer stays smaller than the headline/)
@@ -419,6 +434,29 @@ test("a flat backdrop knocks out and a real scene stays", () => {
   assert.equal(knockedGradient[figure + 1], 90)
   assert.equal(knockedGradient[figure + 2], 200)
   assert.equal(knockedGradient[figure + 3], 255)
+  assert.ok(transparentShare(knockedGradient) <= 0.7)
+  const flat = Buffer.alloc(40 * 30 * 4, 255)
+  for (let index = 0; index < flat.length; index += 4) {
+    flat[index] = 214
+    flat[index + 1] = 214
+    flat[index + 2] = 214
+  }
+  for (let y = 4; y < 26; y += 1) {
+    for (let x = 4; x < 36; x += 1) {
+      const index = (y * 40 + x) * 4
+      flat[index] = 20 + (x - 4)
+      flat[index + 1] = 30
+      flat[index + 2] = 40
+    }
+  }
+  const legacy = legacyCornerKnockOut(flat, 40, 30)
+  const current = knockOutRgba(flat, 40, 30)
+  assert.ok(legacy && current)
+  assert.ok(transparentShare(current) <= transparentShare(legacy) + 0.001)
+  assert.ok(transparentShare(current) <= 0.7)
+  const body = (15 * 40 + 20) * 4
+  assert.equal(current[body + 3], 255)
+  assert.equal(current[body], flat[body])
   const horizon = Buffer.alloc(24 * 16 * 4, 255)
   for (let y = 0; y < 16; y += 1) {
     for (let x = 0; x < 24; x += 1) {
@@ -444,8 +482,8 @@ function gentleGrayGradient(width: number, height: number): Buffer {
       rgba[index + 2] = Math.round(201 + (238 - 201) * tx * ty)
     }
   }
-  for (let y = 10; y < 20; y += 1) {
-    for (let x = 12; x < 28; x += 1) {
+  for (let y = 4; y < height - 4; y += 1) {
+    for (let x = 4; x < width - 4; x += 1) {
       const index = (y * width + x) * 4
       rgba[index] = 12
       rgba[index + 1] = 90
@@ -453,6 +491,45 @@ function gentleGrayGradient(width: number, height: number): Buffer {
     }
   }
   return rgba
+}
+
+function transparentShare(rgba: Buffer): number {
+  let clear = 0
+  const pixels = rgba.length / 4
+  for (let index = 3; index < rgba.length; index += 4) {
+    if ((rgba[index] ?? 255) < 128) clear += 1
+  }
+  return clear / pixels
+}
+
+/** The previous corner matcher: one sample color, cleared only within 46. */
+function legacyCornerKnockOut(rgba: Buffer, width: number, height: number): Buffer | null {
+  const points = [
+    [2, 2],
+    [width - 3, 2],
+    [2, height - 3],
+    [width - 3, height - 3],
+  ]
+  const colors = points.map(([x, y]) => {
+    const index = ((y ?? 0) * width + (x ?? 0)) * 4
+    return [rgba[index] ?? 0, rgba[index + 1] ?? 0, rgba[index + 2] ?? 0]
+  })
+  const first = colors[0]
+  if (!first) return null
+  for (const color of colors) {
+    if (Math.abs(color[0]! - first[0]!) + Math.abs(color[1]! - first[1]!) + Math.abs(color[2]! - first[2]!) > 36) return null
+  }
+  const sample = [0, 1, 2].map((channel) => Math.round(colors.reduce((sum, color) => sum + (color[channel] ?? 0), 0) / colors.length))
+  const next = Buffer.from(rgba)
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const index = (y * width + x) * 4
+      const distance = Math.abs((next[index] ?? 0) - (sample[0] ?? 0)) + Math.abs((next[index + 1] ?? 0) - (sample[1] ?? 0)) + Math.abs((next[index + 2] ?? 0) - (sample[2] ?? 0))
+      if (distance < 28) next[index + 3] = 0
+      else if (distance < 46) next[index + 3] = Math.round((next[index + 3] ?? 255) * ((distance - 28) / 18))
+    }
+  }
+  return next
 }
 
 test("each direction cites different mailers from the library", () => {

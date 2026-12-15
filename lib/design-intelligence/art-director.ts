@@ -2,7 +2,9 @@ import type { CampaignBrief } from "@/lib/campaign-creator/types"
 
 import { contrastRatio, inkForBackground } from "./contrast"
 import {
+  BOXED_MODULES_MAX,
   DESIGN_RATIONALE_VERSION,
+  STARBURSTS_MAX,
   type DesignRationale,
   type DesignVertical,
   type GridName,
@@ -14,7 +16,7 @@ import { isAttorneyMatter } from "./attorney-compliance"
 import { clientFactText, isNonMedicareInsurance, selectPersuasion } from "./persuasion"
 import { briefHasNumeralOffer, verticalForBrief } from "./vertical"
 import { referenceGroundingEnabled } from "./grounding/flag"
-import { supportsCompositionMode } from "./grid-composer"
+import { mapCompositionMode, supportsCompositionMode } from "./grid-composer"
 
 /**
  * Art director. The rules path is the default and the fallback: it writes a
@@ -72,7 +74,7 @@ export function directDesign(input: ArtDirectorInput): ArtDirectorResult {
   let source: "rules" | "model" = "rules"
   let drafted = rulesRationale(input)
   if (slot === 0 && input.proposed) {
-    const validated = validateDesignRationale(input.proposed)
+    const validated = validateDesignRationale(coerceModelRationale(input.proposed))
     if (validated.ok) {
       drafted = validated.rationale
       source = "model"
@@ -169,6 +171,30 @@ export function sameComposition(a: DesignRationale, b: DesignRationale): boolean
     Math.abs(a.scale_ratios.offer_to_headline_cap - b.scale_ratios.offer_to_headline_cap) < 0.12 &&
     Math.abs(a.scale_ratios.headline_to_body_cap - b.scale_ratios.headline_to_body_cap) < 0.15
   )
+}
+
+/**
+ * Fixed house numbers are written in before validation. A sentence in
+ * intentional_break is mapped to a painter mode when the words are obvious.
+ */
+export function coerceModelRationale(value: unknown): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value
+  const copy = structuredClone(value) as Record<string, unknown>
+  const grid = copy.grid
+  if (grid && typeof grid === "object" && !Array.isArray(grid)) {
+    const row = grid as Record<string, unknown>
+    if (typeof row.intentional_break === "string") {
+      const mapped = mapCompositionMode(row.intentional_break)
+      if (mapped) row.intentional_break = mapped
+    }
+  }
+  const density = copy.density_targets
+  if (density && typeof density === "object" && !Array.isArray(density)) {
+    const row = density as Record<string, unknown>
+    row.boxed_modules_max = BOXED_MODULES_MAX
+    row.starbursts_max = STARBURSTS_MAX
+  }
+  return copy
 }
 
 function applyRecipe(rationale: DesignRationale, recipe: DirectionRecipe): DesignRationale {

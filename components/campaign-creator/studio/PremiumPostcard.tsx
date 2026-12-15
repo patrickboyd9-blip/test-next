@@ -35,6 +35,7 @@ export function PremiumPostcardFront({
   photoSrc,
   alternatePhotoSrc,
   cutoutSrc,
+  cutoutAsCover,
   thumbnailSrc,
   businessName,
   paletteId,
@@ -47,6 +48,8 @@ export function PremiumPostcardFront({
   photoSrc: string | null
   alternatePhotoSrc?: string | null
   cutoutSrc?: string | null
+  /** The generated photo stayed opaque, so a cutout slot paints it edge to edge. */
+  cutoutAsCover?: boolean
   thumbnailSrc?: string | null
   businessName?: string
   paletteId?: VerticalPaletteId
@@ -85,7 +88,7 @@ export function PremiumPostcardFront({
           }
           alt={spec.visualDirection?.trim() || "Campaign photograph"}
           paper={plan.palette.paper}
-          treatment={slot.treatment}
+          treatment={slot.treatment === "cutout" && cutoutAsCover ? "cover" : slot.treatment}
           focal={slot.focal}
         />
       ))}

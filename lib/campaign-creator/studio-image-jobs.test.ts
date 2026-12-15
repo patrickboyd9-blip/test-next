@@ -139,14 +139,10 @@ test("a cutout slot drops a gray plate without another image call", () => {
     }
   }
   assert.equal(knockOutRgba(scene, width, height), null)
-  const replaced = assetForLayout(
-    { ...generated("scene"), src: `data:image/png;base64,${encodePng(width, height, scene).toString("base64")}` },
-    cutoutSpec
-  )
-  const replacedRaster = decodePng(Buffer.from(replaced.src.split(",")[1] ?? "", "base64"))
-  assert.ok(replacedRaster)
-  assert.equal(replacedRaster.rgba[3], 0)
-  assert.notEqual(replaced.src, `data:image/png;base64,${encodePng(width, height, scene).toString("base64")}`)
+  const original = `data:image/png;base64,${encodePng(width, height, scene).toString("base64")}`
+  const replaced = assetForLayout({ ...generated("scene"), src: original }, cutoutSpec)
+  assert.equal(replaced.src, original)
+  assert.equal(replaced.photoFrame, "cover")
 })
 
 test("after() is given the photograph promise, not a callback that drops it", async () => {

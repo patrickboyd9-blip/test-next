@@ -31,6 +31,19 @@ export const OFFER_KINDS = ["numeral_hero", "concrete_step_no_discount", "headli
 export const PALETTE_EMOTIONS = ["trust", "urgency_real", "craft", "compliance_calm", "appetite"] as const
 export const BOXED_MODULES_MAX = 3
 export const STARBURSTS_MAX = 1
+export const PHOTO_MODES = ["documentary_job", "result", "advisor_portrait", "none"] as const
+export const PHOTO_PLACEMENTS = ["full_bleed", "panel_bleed_two_edges", "none"] as const
+export const SCRIPT_ROLES = ["none", "logo_only"] as const
+/** The breaks grid-composer can paint. Free-text descriptions are not a mode. */
+export const COMPOSITION_BREAKS = [
+  "integrated",
+  "full-bleed",
+  "panel",
+  "dark-offer-field",
+  "overlapping-card",
+  "type-led",
+  "calm-column",
+] as const
 export const TRIM_SIZES = ["5x8", "6x9"] as const
 export type TrimSize = (typeof TRIM_SIZES)[number]
 
@@ -207,8 +220,8 @@ export function validateDesignRationale(
   const grid = record(raw.grid)
   if (!grid || !includes(GRID_NAMES, grid.name) || (grid.alignment !== "left" && grid.alignment !== "center")) {
     errors.push("grid name or alignment is invalid.")
-  } else if (typeof grid.intentional_break !== "string" || !grid.intentional_break.trim()) {
-    errors.push("grid.intentional_break is required.")
+  } else if (!includes(COMPOSITION_BREAKS, grid.intentional_break)) {
+    errors.push("grid.intentional_break must be a composition mode.")
   }
 
   const scale = record(raw.scale_ratios)
@@ -255,19 +268,19 @@ export function validateDesignRationale(
   const type = record(raw.type_pairing)
   if (!type || (type.family_count !== 1 && type.family_count !== 2)) {
     errors.push("type_pairing.family_count must be 1 or 2.")
-  } else if (typeof type.display !== "string" || typeof type.body !== "string" || (type.script_role !== "none" && type.script_role !== "logo_only")) {
+  } else if (typeof type.display !== "string" || typeof type.body !== "string" || !includes(SCRIPT_ROLES, type.script_role)) {
     errors.push("type_pairing is incomplete.")
   }
 
   const photo = record(raw.photo_brief)
-  if (!photo || !includes(["documentary_job", "result", "advisor_portrait", "none"], photo.mode)) {
+  if (!photo || !includes(PHOTO_MODES, photo.mode)) {
     errors.push("photo_brief.mode is invalid.")
   } else if (
     typeof photo.subject !== "string" ||
     typeof photo.crop !== "string" ||
     typeof photo.gaze !== "string" ||
     typeof photo.lighting !== "string" ||
-    !includes(["full_bleed", "panel_bleed_two_edges", "none"], photo.placement)
+    !includes(PHOTO_PLACEMENTS, photo.placement)
   ) {
     errors.push("photo_brief is incomplete.")
   }
@@ -376,6 +389,10 @@ function record(value: unknown): Record<string, unknown> | null {
 
 function includes<T extends string>(list: readonly T[], value: unknown): value is T {
   return typeof value === "string" && (list as readonly string[]).includes(value)
+}
+
+export function supportsCompositionBreak(mode: string): mode is (typeof COMPOSITION_BREAKS)[number] {
+  return includes(COMPOSITION_BREAKS, mode)
 }
 
 function inRange(value: unknown, min: number, max: number): boolean {

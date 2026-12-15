@@ -71,6 +71,7 @@ export function PostcardFrontFace({
   photoSrc,
   alternatePhotoSrc,
   cutoutSrc,
+  cutoutAsCover,
   thumbnailSrc,
   showMonogram,
   contact,
@@ -85,6 +86,8 @@ export function PostcardFrontFace({
   alternatePhotoSrc?: string | null
   /** A generated subject with the background removed. A scene photo does not belong here. */
   cutoutSrc?: string | null
+  /** Paint a failed cutout as a cover of the original photograph. */
+  cutoutAsCover?: boolean
   /** One scene, repeated in the small boxed row. */
   thumbnailSrc?: string | null
   showMonogram: boolean
@@ -123,6 +126,7 @@ export function PostcardFrontFace({
         photoSrc={photoSrc}
         alternatePhotoSrc={alternatePhotoSrc}
         cutoutSrc={cutoutSrc}
+        cutoutAsCover={cutoutAsCover}
         thumbnailSrc={thumbnailSrc}
         businessName={contact.businessName}
         compact={compact}

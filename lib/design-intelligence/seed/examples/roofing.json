@@ -21,7 +21,7 @@
   "grid": {
     "name": "full-bleed-plus-panel",
     "alignment": "left",
-    "intentional_break": "none"
+    "intentional_break": "full-bleed"
   },
   "scale_ratios": {
     "hero": "offer",

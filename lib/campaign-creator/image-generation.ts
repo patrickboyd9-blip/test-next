@@ -43,4 +43,6 @@ export interface GeneratedAsset {
   generatedAt: string
   /** Calm patch measured on this photograph, so type can avoid the subject. */
   typeSeat?: TypeSeat
+  /** Set when a cutout backdrop could not be removed. The card paints this photograph as a cover. */
+  photoFrame?: "cover"
 }

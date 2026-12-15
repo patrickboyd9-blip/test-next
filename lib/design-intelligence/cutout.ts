@@ -5,8 +5,8 @@ import { decode as decodeJpeg, encode as encodeJpeg } from "jpeg-js"
 /**
  * A subject with the background removed, so it can sit on the card
  * instead of inside a photo box. Generated pictures are asked for a
- * plain backdrop. This knocks that backdrop out. A real scene, whose
- * corners are not one color, is left alone.
+ * plain backdrop. This knocks that backdrop out. Matching corners use
+ * one sample color. A gentle gradient is the extra case. A real scene stays.
  */
 
 export interface Raster {
@@ -38,67 +38,28 @@ export function knockOutPlainBackground(bytes: Buffer): { bytes: Buffer; changed
   return { bytes: encodePng(image.width, image.height, next), changed: true }
 }
 
-/** A border may drift this far, in summed RGB, and still be one gentle backdrop. */
+/** Corners farther apart than this, in summed RGB, are not one flat color. */
+const CORNER_MATCH = 36
+/** A border may drift this far and still be one gentle backdrop. */
 const GRADIENT_SPAN = 160
-/** Neighboring border pixels farther apart than this are a real scene, not a sweep. */
+/** Neighboring border pixels farther apart than this are a real scene. */
 const LOCAL_STEP = 42
 const CLEAR_DISTANCE = 28
 const FADE_DISTANCE = 46
 
 /**
- * Returns a transparent raster, or null when the border is a real scene.
- * A flat field and a gentle light gradient both knock out. A horizon,
- * a corner of a different object, or any hard edge on the border stays.
+ * Returns a transparent raster, or null when this is a real scene.
+ * Matching corners use one sample color, the same as before.
+ * A gentle corner-to-corner gradient is the only extra case, and a pixel
+ * is removed only when it matches that backdrop. The subject stays.
  */
 export function knockOutRgba(rgba: Buffer, width: number, height: number): Buffer | null {
-  const samples = perimeterSamples(rgba, width, height)
-  if (!gentleBackdrop(samples)) return null
-  const next = Buffer.from(rgba)
-  const seen = new Uint8Array(width * height)
-  const queue: number[] = []
-  for (const sample of samples) {
-    const index = sample.y * width + sample.x
-    if (seen[index]) continue
-    seen[index] = 1
-    queue.push(index)
-  }
-  let head = 0
-  while (head < queue.length) {
-    const index = queue[head]!
-    head += 1
-    const x = index % width
-    const y = (index - x) / width
-    const here = colorAt(next, width, x, y)
-    const neighbors = [
-      x > 0 ? index - 1 : -1,
-      x + 1 < width ? index + 1 : -1,
-      y > 0 ? index - width : -1,
-      y + 1 < height ? index + width : -1,
-    ]
-    for (const neighbor of neighbors) {
-      if (neighbor < 0 || seen[neighbor]) continue
-      const nx = neighbor % width
-      const ny = (neighbor - nx) / width
-      if (summed(colorAt(next, width, nx, ny), here) > LOCAL_STEP) continue
-      seen[neighbor] = 1
-      queue.push(neighbor)
-    }
-  }
-  for (let index = 0; index < seen.length; index += 1) {
-    if (seen[index]) next[index * 4 + 3] = 0
-  }
-  for (let index = 0; index < seen.length; index += 1) {
-    if (seen[index]) continue
-    const nearest = backgroundNeighbor(next, seen, width, height, index)
-    if (!nearest) continue
-    const distance = colorDistance(next, index * 4, nearest)
-    if (distance < CLEAR_DISTANCE) next[index * 4 + 3] = 0
-    else if (distance < FADE_DISTANCE) {
-      const fade = (distance - CLEAR_DISTANCE) / (FADE_DISTANCE - CLEAR_DISTANCE)
-      next[index * 4 + 3] = Math.round((next[index * 4 + 3] ?? 255) * fade)
-    }
-  }
-  return next
+  const flat = cornerColor(rgba, width, height)
+  if (flat) return knockOutAgainst(rgba, width, height, () => flat)
+  if (!gentleBackdrop(perimeterSamples(rgba, width, height))) return null
+  const field = cornerField(rgba, width, height)
+  if (!field) return null
+  return knockOutAgainst(rgba, width, height, field)
 }
 
 let cachedCutout: Raster | null = null
@@ -133,6 +94,71 @@ export function standInCutoutPng(): Buffer {
   const cutout = standInCutout()
   cachedCutoutPng = encodePng(cutout.width, cutout.height, cutout.rgba)
   return cachedCutoutPng
+}
+
+function cornerColor(rgba: Buffer, width: number, height: number): [number, number, number] | null {
+  if (width < 5 || height < 5) return null
+  const points: Array<[number, number]> = [
+    [2, 2],
+    [width - 3, 2],
+    [2, height - 3],
+    [width - 3, height - 3],
+  ]
+  const colors = points.map(([x, y]) => colorAt(rgba, width, x, y))
+  const first = colors[0]
+  if (!first) return null
+  for (const color of colors) {
+    if (summed(color, first) > CORNER_MATCH) return null
+  }
+  return [
+    Math.round(colors.reduce((sum, color) => sum + color[0], 0) / colors.length),
+    Math.round(colors.reduce((sum, color) => sum + color[1], 0) / colors.length),
+    Math.round(colors.reduce((sum, color) => sum + color[2], 0) / colors.length),
+  ]
+}
+
+function cornerField(
+  rgba: Buffer,
+  width: number,
+  height: number
+): ((x: number, y: number) => [number, number, number]) | null {
+  if (width < 5 || height < 5) return null
+  const topLeft = colorAt(rgba, width, 2, 2)
+  const topRight = colorAt(rgba, width, width - 3, 2)
+  const bottomLeft = colorAt(rgba, width, 2, height - 3)
+  const bottomRight = colorAt(rgba, width, width - 3, height - 3)
+  return (x, y) => {
+    const tx = width <= 1 ? 0 : x / (width - 1)
+    const ty = height <= 1 ? 0 : y / (height - 1)
+    const mix = (channel: 0 | 1 | 2) => {
+      const top = topLeft[channel] + (topRight[channel] - topLeft[channel]) * tx
+      const bottom = bottomLeft[channel] + (bottomRight[channel] - bottomLeft[channel]) * tx
+      return Math.round(top + (bottom - top) * ty)
+    }
+    return [mix(0), mix(1), mix(2)]
+  }
+}
+
+function knockOutAgainst(
+  rgba: Buffer,
+  width: number,
+  height: number,
+  sampleAt: (x: number, y: number) => [number, number, number]
+): Buffer {
+  const next = Buffer.from(rgba)
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const index = (y * width + x) * 4
+      const distance = colorDistance(next, index, sampleAt(x, y))
+      if (distance < CLEAR_DISTANCE) {
+        next[index + 3] = 0
+      } else if (distance < FADE_DISTANCE) {
+        const fade = (distance - CLEAR_DISTANCE) / (FADE_DISTANCE - CLEAR_DISTANCE)
+        next[index + 3] = Math.round((next[index + 3] ?? 255) * fade)
+      }
+    }
+  }
+  return next
 }
 
 function perimeterSamples(
@@ -182,30 +208,6 @@ function colorAt(rgba: Buffer, width: number, x: number, y: number): [number, nu
 
 function summed(a: [number, number, number], b: [number, number, number]): number {
   return Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2])
-}
-
-function backgroundNeighbor(
-  rgba: Buffer,
-  seen: Uint8Array,
-  width: number,
-  height: number,
-  index: number
-): [number, number, number] | null {
-  const x = index % width
-  const y = (index - x) / width
-  const neighbors = [
-    x > 0 ? index - 1 : -1,
-    x + 1 < width ? index + 1 : -1,
-    y > 0 ? index - width : -1,
-    y + 1 < height ? index + width : -1,
-  ]
-  for (const neighbor of neighbors) {
-    if (neighbor < 0 || !seen[neighbor]) continue
-    const nx = neighbor % width
-    const ny = (neighbor - nx) / width
-    return colorAt(rgba, width, nx, ny)
-  }
-  return null
 }
 
 function colorDistance(rgba: Buffer, index: number, sample: [number, number, number]): number {
