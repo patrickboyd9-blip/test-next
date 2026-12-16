@@ -404,6 +404,7 @@ test("the director prompt shows a format example and the validator's allowed val
   assert.match(example, new RegExp(`photo_brief\\.mode must be one of ${PHOTO_MODES.join(", ")}`))
   assert.match(example, /type_pairing\.family_count must be 1 or 2/)
   assert.match(example, new RegExp(`palette\\.emotion must be one of ${PALETTE_EMOTIONS.join(", ")}`))
+  assert.match(example, /Do not use a plain white or cream ground/)
   assert.match(example, /boxed_modules_max must be 3 and starbursts_max must be 1/)
   assert.match(example, /When the headline is the hero the offer stays smaller than the headline/)
   assert.match(example, /eye_path needs a pattern and exactly three stops/)

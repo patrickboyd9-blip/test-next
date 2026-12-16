@@ -16,7 +16,8 @@ import { buildPostcard6x9PrintSpec } from "@/lib/print-spec/postcard-6x9-print-s
 
 import type { CompositionMode } from "./art-director"
 import { offerPhraseStaysTogether, resolveFrontCopy } from "./offer-copy"
-import { contrastRatio, inkForBackground, isLight, relativeLuminance } from "./contrast"
+import { isPlainWhite, resolveCanvasColors } from "./canvas-ground"
+import { contrastRatio, inkForBackground } from "./contrast"
 import { supportsCompositionBreak, type DesignRationale, type DesignVertical, type TrimSize, type TypeSeat } from "./rationale"
 import {
   briefShowsPerson,
@@ -92,14 +93,14 @@ export function composeGridCard(input: GridComposeInput): GridCard {
   }
   const seat = mode === "full-bleed" ? input.rationale.type_seat : undefined
   const regions = panelLayout(mode, trim, seat)
-  const paper = isLight(palette.paper) ? palette.paper : "#F4F1EA"
+  const paper = palette.paper
   const darkField = mode === "dark-offer-field"
   const onPhotograph = mode === "full-bleed"
   const panelFill = darkField ? palette.field : paper
   const scrimFill = "#14120F"
   const typeBackdrop = onPhotograph ? scrimFill : panelFill
   const ink = inkForBackground(typeBackdrop)
-  const accent = input.rationale.palette.accent_hex
+  const accent = palette.accent
   const responseOnPhoto = mode === "type-led"
   const responseFill = "#1A1A1A"
   const content = clampRect(inset(regions.panel, responseOnPhoto ? 0.1 : 0.16), trim)
@@ -185,7 +186,7 @@ export function composeGridCard(input: GridComposeInput): GridCard {
       id: "type-scrim",
       role: "local-scrim",
       rect: regions.panel,
-      fill: onPhotograph ? scrimFill : seat?.ink === "dark" ? "#F7F4EE" : scrimFill,
+      fill: onPhotograph ? scrimFill : seat?.ink === "dark" ? (isPlainWhite(palette.paper) ? palette.paper : palette.accent) : scrimFill,
     })
   }
 
@@ -247,9 +248,9 @@ function composeIntegrated(
   pairing: FontPairingId,
   palette: VerticalPalette
 ): GridCard {
-  const paper = isLight(palette.paper) ? palette.paper : "#F7F4EE"
+  const paper = palette.paper
   const ink = inkForBackground(paper)
-  const accent = input.rationale.palette.accent_hex
+  const accent = palette.accent
   const accentOnPaper = contrastRatio(accent, paper) >= 4.5 ? accent : ink
   const headlineInk = ink
   const geometry = integratedGeometry(trim)
@@ -601,7 +602,7 @@ function composeOfferStrip(
   const band: InchRect = { x: 0, y: round2(trim.h - bandH), w: trim.w, h: bandH }
   const bandFill = "#14120F"
   const bandInk = inkForBackground(bandFill)
-  const paper = "#F7F4EE"
+  const paper = palette.paper
   const ink = inkForBackground(paper)
   const spoken = spokenCopy(input)
   const offerParts = { numeral: spoken.numeral, rest: spoken.rest }
@@ -616,7 +617,7 @@ function composeOfferStrip(
   const sizes = typeSizes(input.rationale, column.h * 0.8, "offer")
   const bodyPt = trim.h >= 6 ? 12 : 11
   const headlinePt = roundPt(Math.max(bodyPt * 2.5, Math.min(sizes.headline, trim.h >= 6 ? 34 : 30)))
-  const accent = input.rationale.palette.accent_hex
+  const accent = palette.accent
   const accentOnPaper = contrastRatio(accent, paper) >= 4.5 ? accent : ink
   const name = clean(input.businessName)
   const hvacBand = input.rationale.vertical === "hvac"
@@ -800,10 +801,9 @@ function composeOfferStrip(
   }, input)
 }
 
-/** The back is cream paper. Front ink is often white, and white on cream reads as a blank back. */
+/** Ink that reads on this card's paper. Light type on a light back reads as a blank back. */
 function backInkFor(palette: VerticalPalette): string {
-  const paper = isLight(palette.paper) ? palette.paper : "#F4F1EA"
-  return inkForBackground(paper)
+  return inkForBackground(palette.paper)
 }
 
 function paintBack(
@@ -1450,11 +1450,16 @@ function measuredOverflow(block: StackBlock, input: { content: InchRect; pairing
 }
 
 export function paletteFromRationale(rationale: DesignRationale): VerticalPalette {
-  const neutrals = rationale.palette.neutral_hex
-  const paper = [...neutrals].sort((a, b) => relativeLuminance(b) - relativeLuminance(a))[0] ?? "#F4F1EA"
-  const field = [...neutrals].sort((a, b) => relativeLuminance(a) - relativeLuminance(b))[0] ?? "#1A1A1A"
+  const canvas = resolveCanvasColors({
+    vertical: rationale.vertical,
+    neutrals: rationale.palette.neutral_hex,
+    accent: rationale.palette.accent_hex,
+    copy: `${rationale.focal_element.description} ${rationale.offer_treatment.placement}`,
+  })
+  const paper = canvas.paper
+  const field = canvas.field
   const ink = inkForBackground(paper)
-  const accent = rationale.palette.accent_hex
+  const accent = canvas.accent
   return {
     id: paletteIdFor(rationale.vertical),
     paper,

@@ -1,5 +1,6 @@
 import type { CampaignBrief } from "@/lib/campaign-creator/types"
 
+import { BRAND_CANVAS } from "./canvas-ground"
 import { contrastRatio, inkForBackground } from "./contrast"
 import {
   BOXED_MODULES_MAX,
@@ -375,55 +376,49 @@ function lightNeutral(rationale: DesignRationale): string {
 }
 
 function paletteFor(vertical: DesignVertical): DesignRationale["palette"] {
+  const canvas = BRAND_CANVAS[vertical]
+  const colors = {
+    neutral_hex: [canvas.paper, canvas.field],
+    accent_hex: canvas.accent,
+    second_accent_hex: null as null,
+  }
   if (vertical === "medicare_insurance") {
     return {
-      neutral_hex: ["#F3F0E8", "#1E2A3A"],
-      accent_hex: "#3E6B8A",
-      second_accent_hex: null,
+      ...colors,
       emotion: "compliance_calm",
       banned: ["eagle or seal", "official-notice folio", "fake response window", "treasury engraving"],
     }
   }
   if (vertical === "plumbing") {
     return {
-      neutral_hex: ["#F7F4EE", "#1C1C1C"],
-      accent_hex: "#0E6B6B",
-      second_accent_hex: null,
+      ...colors,
       emotion: "trust",
       banned: ["full-bleed coupon yellow", "cartoon water drops", "scalloped triple-price rail"],
     }
   }
   if (vertical === "hvac") {
     return {
-      neutral_hex: ["#F4F6F5", "#1C2428"],
-      accent_hex: "#C4552A",
-      second_accent_hex: null,
+      ...colors,
       emotion: "trust",
       banned: ["snowflake and sun on the same face", "stock family on a sofa"],
     }
   }
   if (vertical === "real_estate") {
     return {
-      neutral_hex: ["#F7F4EE", "#1A1A1A"],
-      accent_hex: "#1A1A1A",
-      second_accent_hex: null,
+      ...colors,
       emotion: "craft",
       banned: ["gold script", "marble texture", "just listed burst"],
     }
   }
   if (vertical === "roofing") {
     return {
-      neutral_hex: ["#F4F1EA", "#1A1A1A"],
-      accent_hex: "#C4371C",
-      second_accent_hex: null,
+      ...colors,
       emotion: "craft",
       banned: ["government seal colors", "stock lightning glow", "gold script"],
     }
   }
   return {
-    neutral_hex: ["#F6F3EC", "#1A1A1A"],
-    accent_hex: "#C4371C",
-    second_accent_hex: null,
+    ...colors,
     emotion: "trust",
     banned: ["rainbow icon row", "gold script", "official notice"],
   }
