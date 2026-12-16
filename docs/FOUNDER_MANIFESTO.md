@@ -1,8 +1,8 @@
 # Modern Mail
 # FOUNDER_MANIFESTO.md
 
-**Version:** 1.0  
-**Last Updated:** September 2026
+**Version:** 1.1  
+**Last Updated:** December 2026
 
 ---
 
@@ -470,6 +470,38 @@ Not:
 "What is the fastest feature we can ship?"
 
 The standard is excellence.
+
+---
+
+# How We Win and Keep Customers
+
+The principles above define how Modern Mail thinks. These define why a small business owner chooses us and stays.
+
+**When principles conflict, this order wins:** the customer's results first, then trust, then simplicity, then everything else.
+
+**1. Prove it worked, or say it didn't.**
+Every mailer is trackable by default, with its own QR code, a call-tracking number, and a later check of new customers against the mailing list. The customer should always get a clear answer: "This mailing brought you 14 calls and about $9,000 in jobs," or "This one underperformed, and here's why."
+
+**2. Sell campaigns, not postcards.**
+One mailing rarely works. Modern Mail plans for repetition by default, because three drops to the same homes beat one drop to three times as many. We set honest expectations up front, so no owner blames direct mail for a test that was too small.
+
+**3. Never overstate results.**
+Modern Mail never promises response rates it can't support. When a recommendation comes from expert judgment rather than our own proven data, we say so. Being honest is how we earn trust.
+
+**4. One price up front, and nothing spent without a yes.**
+The customer sees one all-in total before committing, with no sales call and no surprise postage. Nothing prints and nothing is charged without the customer's explicit approval.
+
+**5. We own the outcome, even when a vendor fails.**
+Printers are infrastructure, but a late or bad print run is still our problem. We track every piece and fix or reprint problems without making the customer chase anyone.
+
+**6. First campaign in under 10 minutes.**
+Strategy should feel fast, not like an interview. A customer who describes their business should have a ready-to-approve campaign in under 10 minutes.
+
+**7. Compliance is built in.**
+Industries like Medicare, insurance, healthcare and med spas have real advertising rules. Modern Mail catches risky claims before they print, protecting owners who may not know those rules exist.
+
+**8. We get paid for results, not postage.**
+Modern Mail is not a print broker. Customers pay for what only we provide: the strategy, the ongoing campaign management, and the results tracking and reporting. Printing and postage are passed through at a fair price, never treated as the main source of profit.
 
 ---
 
